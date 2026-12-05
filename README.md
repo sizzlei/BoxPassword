@@ -1,127 +1,131 @@
 # BoxPassword
 
-> 개인용 패스워드 관리 데스크톱 앱 · Rust + Tauri 2.x · macOS / Windows
+내 컴퓨터 안에만 두는 패스워드 금고. 서버도 계정도 없이, 마스터 비밀번호로 봉인한 파일 하나에 모든 항목을 저장하는 데스크톱 패스워드 매니저입니다.
 
-마스터 비밀번호 외에는 어떤 비밀도 평문으로 보관하지 않는, 변경 이력·백업·복구·TOTP까지
-1급 시민으로 다루는 로컬 우선(local-first) 패스워드 매니저입니다.
+Rust + Tauri 2 · macOS (Apple Silicon) / Windows (x64)
 
-- 처음 사용자 → [`docs/USER_GUIDE.md`](./docs/USER_GUIDE.md) (단계별 가이드 + 스크린샷)
-- 기능 레퍼런스 → [`docs/FEATURES.md`](./docs/FEATURES.md)
-- 초기 설계 → [`BoxPassword_Design.docx`](./BoxPassword_Design.docx)
+**[소개 페이지](https://sizzlei.github.io/BoxPassword/)** · **[사용자 가이드](https://sizzlei.github.io/BoxPassword/guide.html)** · **[내려받기](https://github.com/sizzlei/BoxPassword/releases/latest)**
 
----
+![BoxPassword 메인 화면](docs/screenshots/03-main.png)
 
-## 핵심 기능 한눈에
+## 주요 기능
 
-**보안 기반**
-- Argon2id로 마스터 키 도출 → AES-256-GCM(96-bit nonce, 128-bit tag)으로 vault 봉인
-- AAD에 항목 id + 필드명을 포함해 봉인 슬롯 교차 공격 차단
-- VaultKey / MasterKey 모두 `zeroize` ZeroizeOnDrop. 입력 비밀번호도 사용 즉시 zeroize
-- 클립보드: SHA-256 해시 비교 기반 자동 클리어. 평문은 메모리에 ~ms 단위로만 머무름
-- 자동 잠금: 비활동 N분 후 / 창 포커스 잃을 때 옵션 / 트레이 메뉴 / ⌘L 단축키
-- 마스터 비밀번호 변경 — vault_key 재봉인으로 옛 비번 무효화
+- **로컬 봉인 저장** — Argon2id로 키를 도출하고 패스워드·메모·TOTP 시드를 필드별로 AES-256-GCM 봉인해 SQLite 파일 하나에 저장
+- **변경 이력** — 비밀번호를 바꿀 때마다 이전 값이 버전으로 남고, 원하는 시점으로 복원 가능
+- **TOTP 2단계 인증** — `otpauth://` URL 또는 base32 시크릿, SHA-1/256/512
+- **패스워드 생성기** — 정책 기반 무작위 + 패스프레이즈, zxcvbn 강도 표시
+- **Quick Search와 트레이** — 전역 단축키로 검색 팝오버, 메뉴바에서 즐겨찾기·최근 항목 즉시 복사
+- **건강 검진** — 약한·중복·오래된 비밀번호 감지, 항목별 변경 주기 알림
+- **백업과 가져오기** — 봉인된 `.bpvault` 백업/복구, 1Password·Bitwarden·Chrome·Safari CSV 가져오기
+- **자동 잠금** — 비활동 시간, 시스템 슬립, 창 포커스 이탈. 클립보드는 기본 30초 뒤 자동 삭제
+- **OS 보안 저장소 연동(선택)** — macOS 키체인 / Windows 자격 증명 관리자로 자동 잠금 해제
 
-**일상 사용**
-- 항목 추가/검색/삭제/즐겨찾기/그룹(컬러 코드)
-- 비밀번호 변경 시 자동 버전 이력. 임의 시점 롤백
-- 메모 필드(봉인 저장)
-- TOTP 2단계 인증 — otpauth URL 또는 base32 시크릿 가져오기, 30초 도넛으로 라이브 표시
-- 패스워드 생성기 — 정책 기반 무작위 + Diceware 스타일 패스프레이즈 + 라이브 zxcvbn 강도
+화면별 사용법은 [사용자 가이드](https://sizzlei.github.io/BoxPassword/guide.html)([원문](docs/USER_GUIDE.md))에 있습니다.
 
-**입력/접근**
-- 메뉴바 트레이 아이콘 + 잠금/해제 상태 배지
-- 트레이에서 즐겨찾기/최근 항목 클릭 즉시 클립보드 복사
-- 트레이에서 즉시 비밀번호 생성 (랜덤/패스프레이즈)
-- ⌘⇧K Quick Search 팝오버 — 어디서든 검색 → Enter 클립보드 복사
-- 모든 패스워드 전달은 클립보드 경유 (자동 입력/키스트로크 미사용)
+## 설치
 
-**관리**
-- 백업/복구 — `.bpvault` 단일 봉인 파일(MAGIC + JSON 헤더 + AEAD body)
-- 다른 매니저(1Password / Bitwarden / Chrome 등) CSV 가져오기, folder 열 → 그룹 자동 생성
-- 건강 검진 대시보드 — 약한/중복/오래된 비밀번호 자동 감지
-- 비밀번호 변경 주기 + 잠금 해제 시 알림
-- 시스템 슬립/포커스 잃음/비활동 N분 후 자동 잠금
-- 라이트/다크 테마 + 시스템 추종
+[Releases](https://github.com/sizzlei/BoxPassword/releases/latest)에서 설치 파일을 내려받습니다. 정식 코드 서명을 받지 않은 빌드라 첫 실행 때 OS 경고를 한 번 넘겨야 합니다.
 
----
+| OS | 파일 | 첫 실행 |
+|---|---|---|
+| macOS 11+ (Apple Silicon) | `.dmg` | 앱 우클릭 → 열기, 또는 `xattr -dr com.apple.quarantine /Applications/BoxPassword.app` |
+| Windows 10 (1809+) / 11 (x64) | `.msi` 또는 `-setup.exe` | SmartScreen → 추가 정보 → 실행 |
 
-## 빠른 시작
+Intel Mac용 빌드는 제공하지 않습니다.
 
-### macOS
-
-```bash
-./scripts/setup-mac.sh                    # 환경 설치 (Xcode CLT, Homebrew, rustup, Node, Tauri CLI)
-cd crates/bp-app && cargo tauri dev       # 개발 모드
-./scripts/build-release.sh                # 로컬 릴리스 빌드 → target/release/bundle/{macos,dmg}/
-```
-
-자세한 셋업은 [`docs/SETUP_MAC.md`](./docs/SETUP_MAC.md).
-
-### Windows
-
-```powershell
-# 환경 설치는 docs/SETUP_WIN.md 따라가기 (Build Tools, WebView2, rustup, Node, Tauri CLI)
-cd crates\bp-app; cargo tauri dev          # 개발 모드
-.\scripts\build-release.ps1                # 로컬 릴리스 빌드 → target\release\bundle\{msi,nsis}\
-```
-
-자세한 셋업은 [`docs/SETUP_WIN.md`](./docs/SETUP_WIN.md).
-
-### CI (GitHub Actions)
-
-`.github/workflows/build.yml` 은 **태그 `v*` 푸시** 또는 **Actions 화면에서 수동 실행** 일 때만
-동작합니다. 일반 커밋·PR 에서는 워크플로 자체가 시작되지 않습니다.
-
-태그를 만나면:
-1. lint(informational) + 라이브러리 크레이트 단위 테스트
-2. 태그(`vX.Y.Z`)에서 SemVer 를 추출해 `Cargo.toml` 워크스페이스 버전과
-   `crates/bp-app/tauri.conf.json` 의 `version` 을 빌드 직전에 덮어씀
-3. macOS Apple Silicon (`aarch64-apple-darwin`) + Windows x64 산출물 (.dmg / .msi / -setup.exe) 빌드
-4. GitHub Release 를 자동 생성해 산출물 첨부
-
-릴리스 절차 한 줄 요약:
-
-```bash
-git tag v0.1.1
-git push origin v0.1.1
-# → Actions 탭에서 진행 상황 확인, 완료되면 Releases 페이지에 자동 게시
-```
-
-## 디렉터리 구조
+## 보안 구조
 
 ```
-BoxPassword/
-├─ Cargo.toml                 # 워크스페이스
-├─ rust-toolchain.toml        # stable 채널 고정
-├─ docs/
-│  ├─ SETUP_MAC.md            # 셋업 가이드
-│  └─ FEATURES.md             # 사용자용 기능 안내
-├─ scripts/
-│  ├─ setup-mac.sh            # 개발 환경 자동 설치
-│  └─ build-release.sh        # 로컬 릴리스 빌드
-├─ crates/
-│  ├─ bp-core/                # 도메인 (Entry, Group, PasswordPolicy, EntryVersion)
-│  ├─ bp-crypto/              # Argon2id, AES-GCM, TOTP(HMAC-SHA1), Zeroize 래퍼
-│  ├─ bp-passgen/             # 랜덤/패스프레이즈 생성 + zxcvbn
-│  ├─ bp-storage/             # rusqlite Vault — 스키마, 봉인 CRUD, 백업, 마스터 변경
-│  ├─ bp-otp/                 # OtpProvider 트레잇 (외부 OTP 연동 자리)
-│  └─ bp-app/                 # Tauri 호스트 + 트레이 + Quick Search
-├─ ui/
-│  ├─ index.html              # 메인 윈도우
-│  └─ quick.html              # 글로벌 단축키 팝오버
-└─ BoxPassword_Design.docx    # 설계 문서
+마스터 비밀번호
+   │  Argon2id (m=64MiB, t=3, p=1, salt 16B)
+   ▼
+MasterKey (32B) ──AES-256-GCM──▶ 봉인된 VaultKey   (vault_meta)
+                                     │
+VaultKey (32B, 무작위) ──AES-256-GCM──▶ 패스워드 / 메모 / TOTP 시드   (필드별 봉인)
 ```
+
+- 봉인 포맷: `[ver:1 | alg:1 | nonce:12 | ciphertext | tag:16]`
+- AAD에 항목 id와 필드 종류를 포함(`box-password/entry/secret/v1:<id>` 등)해, 봉인값을 다른 항목·필드로 옮기면 복호화 실패
+- 마스터 비밀번호 변경은 VaultKey 재봉인만 수행. 항목 데이터는 그대로, 옛 비밀번호는 즉시 무효
+- `MasterKey` / `VaultKey`는 `ZeroizeOnDrop`, 입력 비밀번호는 사용 직후 zeroize
+- 클립보드 자동 삭제는 SHA-256 해시 비교로, 사용자가 그 사이 다른 것을 복사했으면 건드리지 않음
+- 모든 패스워드 전달은 클립보드 경유. 자동 입력(키스트로크)은 사용하지 않음
+
+### 알아둘 점
+
+- 마스터 비밀번호를 잊으면 복구 경로가 없습니다.
+- 기기 간 동기화 기능이 없습니다. `BOX_PASSWORD_VAULT_PATH` 환경 변수로 Vault 파일 위치를 동기화 폴더로 옮길 수는 있지만 충돌 병합은 지원하지 않습니다.
+- 개인 프로젝트이며 외부 보안 감사를 받지 않았습니다.
 
 ## 단축키
 
-| 단축키 | 동작 |
-|---|---|
-| ⌘⇧K | Quick Search 팝오버 (어디서든) |
-| ⌘N | 메인 창에서 새 항목 |
-| ⌘F | 검색 박스 포커스 |
-| ⌘L | Vault 잠그기 |
-| Esc | 모달/팝오버 닫기 |
+| 동작 | macOS | Windows |
+|---|---|---|
+| Quick Search (전역) | ⌘⇧K | Win+Shift+K |
+| 새 항목 | ⌘N | Ctrl+N |
+| 검색 | ⌘F | Ctrl+F |
+| Vault 잠그기 | ⌘L | Ctrl+L |
+| 모달·팝오버 닫기 | Esc | Esc |
+
+## 개발
+
+Rust(stable), Node.js 20+, Tauri CLI v2가 필요합니다.
+
+```bash
+# macOS
+./scripts/setup-mac.sh                 # Xcode CLT, Homebrew, rustup, Node, Tauri CLI 설치
+cd crates/bp-app && cargo tauri dev    # 개발 모드
+./scripts/build-release.sh             # 릴리스 빌드 → target/release/bundle/{macos,dmg}/
+```
+
+```powershell
+# Windows — 환경 준비는 docs/SETUP_WIN.md 참고
+cd crates\bp-app; cargo tauri dev
+.\scripts\build-release.ps1            # → target\release\bundle\{msi,nsis}\
+```
+
+자세한 환경 구성: [macOS](docs/SETUP_MAC.md) · [Windows](docs/SETUP_WIN.md) · 수동 테스트 항목: [TEST_CHECKLIST](docs/TEST_CHECKLIST.md)
+
+### 테스트
+
+```bash
+cargo test -p bp-core -p bp-crypto -p bp-passgen -p bp-storage -p bp-otp
+```
+
+`bp-app`은 Tauri 그래픽 의존성 때문에 자동 테스트 대상에서 제외합니다.
+
+### 디렉터리 구조
+
+```
+BoxPassword/
+├─ crates/
+│  ├─ bp-core/       도메인 타입 (Entry, PasswordPolicy, EntryVersion)
+│  ├─ bp-crypto/     Argon2id, AES-GCM, TOTP, Zeroize 래퍼
+│  ├─ bp-passgen/    무작위/패스프레이즈 생성, zxcvbn 강도 평가
+│  ├─ bp-storage/    SQLite Vault — 스키마, 봉인 CRUD, 백업, 마스터 변경
+│  ├─ bp-otp/        OtpProvider 트레잇 (외부 OTP 연동 자리)
+│  └─ bp-app/        Tauri 호스트, 트레이, Quick Search, 키체인
+├─ ui/               index.html (메인 창), quick.html (Quick Search 팝오버)
+├─ docs/             가이드 문서와 GitHub Pages 사이트
+├─ scripts/          환경 설치 / 릴리스 빌드 스크립트
+└─ .github/workflows/build.yml
+```
+
+### 릴리스
+
+`v*` 태그를 푸시하면 GitHub Actions가 테스트 → 버전 주입 → macOS(arm64)·Windows(x64) 번들 → GitHub Release 게시까지 수행합니다. 일반 커밋과 PR에서는 워크플로가 돌지 않습니다.
+
+```bash
+git tag v0.1.6
+git push origin v0.1.6
+```
+
+태그의 SemVer가 빌드 직전에 `Cargo.toml`과 `crates/bp-app/tauri.conf.json`의 버전을 덮어쓰므로 저장소의 버전 값은 손으로 올리지 않아도 됩니다.
+
+### 문서 사이트
+
+`docs/` 폴더가 GitHub Pages로 배포됩니다. `docs/guide.html`은 같은 폴더의 마크다운(`USER_GUIDE.md`, `SETUP_MAC.md`, `SETUP_WIN.md`)을 읽어 그대로 보여주므로, 가이드 내용은 마크다운만 고치면 됩니다.
 
 ## 라이선스
 
-MIT — [`LICENSE`](./LICENSE) 참고.
+Apache License 2.0 — [LICENSE](LICENSE) 참고.

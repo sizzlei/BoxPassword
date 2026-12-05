@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>가이드 — BoxPassword</title>
+  <meta name="description" content="BoxPassword 사용자 가이드와 빌드 환경 구성 문서.">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/icon.png" alt="">BoxPassword</a>
+    <nav>
+      <a href="./">소개</a>
+      <a href="guide.html" aria-current="page">가이드</a>
+      <a href="https://github.com/sizzlei/BoxPassword">GitHub</a>
+      <a class="btn hide-s" href="https://github.com/sizzlei/BoxPassword/releases/latest">내려받기</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-tabs" id="tabs"></div>
+  <div class="doc-layout">
+    <nav class="toc" aria-label="이 문서의 목차"><ol id="toc"></ol></nav>
+    <article class="doc" id="doc"><p class="error">문서를 불러오는 중입니다.</p></article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>BoxPassword</span>
+    <a href="./">소개</a>
+    <a href="https://github.com/sizzlei/BoxPassword">소스 코드</a>
+    <a href="https://github.com/sizzlei/BoxPassword/issues">문제 신고</a>
+  </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script>
+// 이 페이지는 docs/ 안의 마크다운 파일을 그대로 읽어 보여준다.
+// 내용을 고치려면 .md 파일만 수정하면 된다. 문서를 추가하려면 DOCS 에 한 줄을 더한다.
+const DOCS = {
+  USER_GUIDE: "사용자 가이드",
+  SETUP_MAC: "macOS 빌드 환경",
+  SETUP_WIN: "Windows 빌드 환경",
+};
+const REPO = "https://github.com/sizzlei/BoxPassword/blob/main/docs/";
+
+const params = new URLSearchParams(location.search);
+const current = Object.hasOwn(DOCS, params.get("doc")) ? params.get("doc") : "USER_GUIDE";
+const docEl = document.getElementById("doc");
+const tocEl = document.getElementById("toc");
+
+document.getElementById("tabs").innerHTML = Object.entries(DOCS).map(([key, label]) =>
+  `<a href="guide.html?doc=${key}"${key === current ? ' aria-current="page"' : ""}>${label}</a>`
+).join("");
+document.title = `${DOCS[current]} — BoxPassword`;
+
+// GitHub 와 같은 규칙으로 제목 id 를 만들어, 마크다운 안의 #앵커 링크가 그대로 동작하게 한다.
+const slug = (text) => text.trim().toLowerCase()
+  .replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-");
+
+fetch(`${current}.md`)
+  .then((res) => { if (!res.ok) throw new Error(res.status); return res.text(); })
+  .then((md) => {
+    // 원문에 손으로 쓴 "목차" 절은 옆 목차와 겹치므로 화면에서만 뺀다.
+    md = md.replace(/^## 목차\n[\s\S]*?(?=^## )/m, "");
+    docEl.innerHTML = marked.parse(md);
+
+    const heads = [...docEl.querySelectorAll("h2")];
+    heads.forEach((h) => { h.id = slug(h.textContent); });
+    docEl.querySelectorAll("h3").forEach((h) => { h.id = slug(h.textContent); });
+    docEl.querySelectorAll("img").forEach((img) => { img.loading = "lazy"; });
+    docEl.querySelectorAll('a[href^="http"]').forEach((a) => { a.rel = "noopener"; });
+
+    tocEl.innerHTML = heads.map((h) =>
+      `<li><a href="#${encodeURIComponent(h.id)}">${h.textContent}</a></li>`).join("");
+
+    const links = new Map(heads.map((h, i) => [h, tocEl.children[i].firstChild]));
+    const spy = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        links.forEach((a) => a.classList.remove("active"));
+        links.get(e.target).classList.add("active");
+      });
+    }, { rootMargin: "-80px 0px -70% 0px" });
+    heads.forEach((h) => spy.observe(h));
+
+    if (location.hash) {
+      document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+    }
+  })
+  .catch(() => {
+    docEl.innerHTML = `<p class="error">문서를 불러오지 못했습니다. <a href="${REPO}${current}.md">GitHub에서 ${DOCS[current]} 읽기</a></p>`;
+  });
+</script>
+<noscript>
+  <p class="wrap">이 페이지는 자바스크립트로 문서를 불러옵니다. <a href="https://github.com/sizzlei/BoxPassword/blob/main/docs/USER_GUIDE.md">GitHub에서 사용자 가이드 읽기</a></p>
+</noscript>
+
+</body>
+</html>

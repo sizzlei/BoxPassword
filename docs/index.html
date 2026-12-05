@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BoxPassword — 내 컴퓨터 안에만 두는 패스워드 금고</title>
+  <meta name="description" content="Rust와 Tauri로 만든 로컬 우선 패스워드 매니저. Argon2id + AES-256-GCM 봉인, 변경 이력, TOTP, 백업/복구, CSV 가져오기. macOS / Windows.">
+  <meta property="og:title" content="BoxPassword">
+  <meta property="og:description" content="내 컴퓨터 안에만 두는 패스워드 금고. macOS / Windows.">
+  <meta property="og:image" content="https://sizzlei.github.io/BoxPassword/screenshots/03-main.png">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/icon.png" alt="">BoxPassword</a>
+    <nav>
+      <a class="hide-s" href="#security">보안 구조</a>
+      <a class="hide-s" href="#features">기능</a>
+      <a class="hide-s" href="#install">설치</a>
+      <a href="guide.html">가이드</a>
+      <a href="https://github.com/sizzlei/BoxPassword">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1>내 컴퓨터 안에만 두는 패스워드 금고</h1>
+      <p class="lead">BoxPassword는 서버도 계정도 없는 데스크톱 패스워드 매니저입니다. 모든 항목은 마스터 비밀번호로 봉인되어 내 디스크의 파일 하나에 저장되고, 비밀번호를 바꿀 때마다 이전 값이 이력으로 남습니다.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/sizzlei/BoxPassword/releases/latest">최신 버전 내려받기</a>
+        <a class="btn" href="guide.html">사용 가이드 읽기</a>
+      </div>
+      <p class="platforms">macOS 11 이상(Apple Silicon), Windows 10·11(x64). Rust와 Tauri 2로 만들었습니다.</p>
+      <div class="shot">
+        <img src="screenshots/03-main.png" width="2184" height="1418" alt="BoxPassword 메인 화면. 왼쪽에 라이브러리와 그룹, 가운데에 항목 목록, 오른쪽에 선택한 항목의 사용자명·패스워드·TOTP·메모가 보인다.">
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="security">
+    <div class="wrap">
+      <h2>비밀번호가 디스크에 닿기까지</h2>
+      <p class="intro">마스터 비밀번호는 어디에도 저장되지 않습니다. 잠금을 풀 때마다 아래 과정을 거쳐 키를 다시 만들고, 잠그는 순간 메모리에서 지웁니다.</p>
+
+      <div class="seal">
+        <ol>
+          <li><strong>마스터 비밀번호 입력</strong>입력값은 키를 만든 직후 메모리에서 0으로 덮어씁니다.</li>
+          <li><strong>Argon2id로 키 도출</strong>메모리 64MiB, 반복 3회, 16바이트 솔트로 32바이트 MasterKey를 만듭니다.</li>
+          <li><strong>VaultKey 꺼내기</strong>무작위로 생성해 둔 VaultKey는 MasterKey로 봉인된 채 보관됩니다. 여기서 그것을 엽니다.</li>
+          <li><strong>필드마다 따로 봉인</strong>패스워드, 메모, TOTP 시드를 각각 AES-256-GCM으로 봉인해 SQLite에 씁니다.</li>
+        </ol>
+        <div class="bytes">
+          <p>봉인된 값 하나의 실제 바이트 구성</p>
+          <div class="strip" role="img" aria-label="버전 1바이트, 알고리즘 1바이트, 논스 12바이트, 암호문, 인증 태그 16바이트">
+            <span class="b1">ver<small>1</small></span>
+            <span class="b1">alg<small>1</small></span>
+            <span class="nonce">nonce<small>12바이트</small></span>
+            <span class="ct">ciphertext<small>가변</small></span>
+            <span class="tag">tag<small>16바이트</small></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="seal-notes">
+        <div>
+          <h3>봉인값을 다른 자리에 끼워 넣을 수 없습니다</h3>
+          <p>인증 데이터(AAD)에 항목 id와 필드 종류가 들어갑니다. 예를 들어 패스워드는 <code>box-password/entry/secret/v1:&lt;id&gt;</code>로 묶이므로, 한 항목의 암호문을 다른 항목이나 다른 필드에 복사하면 복호화가 실패합니다.</p>
+        </div>
+        <div>
+          <h3>마스터 비밀번호를 바꿔도 데이터는 그대로입니다</h3>
+          <p>바뀌는 것은 VaultKey를 감싼 봉인 하나뿐입니다. 항목을 전부 다시 암호화하지 않으면서도 예전 비밀번호는 즉시 쓸 수 없게 됩니다.</p>
+        </div>
+        <div>
+          <h3>클립보드에 오래 남기지 않습니다</h3>
+          <p>복사한 값은 기본 30초 뒤에 지웁니다. 그 사이 다른 것을 복사했다면 SHA-256 해시가 달라지므로 건드리지 않습니다.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <h2>매일 쓰는 기능</h2>
+
+      <div class="feature">
+        <div class="text">
+          <h3>바꾸기 전 비밀번호를 잃어버리지 않습니다</h3>
+          <p>비밀번호를 변경하면 이전 값이 버전으로 쌓입니다. 사이트에서 변경이 실패했거나 예전 값이 필요해지면 그 버전을 보거나 복사하고, 복원할 수도 있습니다. 복원도 새 버전으로 기록되어 이력은 지워지지 않습니다.</p>
+          <p>항목마다 변경 주기(30일~1년)를 정해 두면 잠금을 풀 때 기한이 다가온 항목을 알려줍니다.</p>
+        </div>
+        <div class="shot"><img loading="lazy" src="screenshots/07-version-history.png" width="2182" height="1424" alt="항목 상세 하단의 버전 이력 카드"></div>
+      </div>
+
+      <div class="feature flip">
+        <div class="text">
+          <h3>창을 열지 않고 꺼내 씁니다</h3>
+          <p>어느 앱에서든 <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd>를 누르면 검색 팝오버가 뜹니다. 몇 글자 입력하고 <kbd>Enter</kbd>를 누르면 패스워드가 클립보드에 들어갑니다.</p>
+          <p>메뉴바(시스템 트레이) 아이콘에서는 즐겨찾기와 최근 항목을 바로 복사하고, 새 비밀번호를 즉석에서 만들 수 있습니다.</p>
+        </div>
+        <div class="pair">
+          <div class="shot"><img loading="lazy" src="screenshots/12-tray.png" width="478" height="640" alt="메뉴바 트레이 메뉴"></div>
+          <div class="shot"><img loading="lazy" src="screenshots/13-quick-search.png" width="2190" height="1424" alt="Quick Search 팝오버"></div>
+        </div>
+      </div>
+
+      <div class="feature">
+        <div class="text">
+          <h3>약한 곳을 먼저 보여줍니다</h3>
+          <p>건강 검진 화면은 zxcvbn 점수가 낮은 비밀번호, 여러 항목에 같이 쓰인 비밀번호, 1년 넘게 바꾸지 않은 비밀번호를 모아 보여줍니다. 항목을 누르면 바로 변경 화면으로 이어집니다.</p>
+        </div>
+        <div class="shot"><img loading="lazy" src="screenshots/09-health.png" width="2182" height="1426" alt="건강 검진 대시보드"></div>
+      </div>
+
+      <div class="feature flip">
+        <div class="text">
+          <h3>들여오기와 내보내기</h3>
+          <p>1Password, Bitwarden, Chrome, Safari에서 내보낸 CSV를 붙여 넣으면 열 이름을 알아서 인식하고, folder 열은 그룹으로 만들어 줍니다.</p>
+          <p>백업은 <code>.bpvault</code> 파일 하나로 내보냅니다. 이 파일도 봉인되어 있어 마스터 비밀번호 없이는 열리지 않습니다.</p>
+        </div>
+        <div class="shot"><img loading="lazy" src="screenshots/11-csv-import.png" width="2186" height="1430" alt="CSV 가져오기 화면"></div>
+      </div>
+
+      <div class="more">
+        <dl>
+          <div><dt>TOTP 2단계 인증</dt><dd><code>otpauth://</code> URL이나 base32 시크릿을 넣으면 코드가 1초마다 갱신됩니다. SHA-1/256/512를 지원합니다.</dd></div>
+          <div><dt>패스워드 생성기</dt><dd>길이와 문자 종류를 정하는 무작위 방식과, 단어를 이어 붙이는 패스프레이즈 방식을 제공합니다.</dd></div>
+          <div><dt>자동 잠금</dt><dd>일정 시간 입력이 없을 때, 시스템이 잠들 때, 원하면 창이 포커스를 잃을 때 잠급니다.</dd></div>
+          <div><dt>OS 보안 저장소 연동</dt><dd>원하면 macOS 키체인이나 Windows 자격 증명 관리자에 키를 맡겨 실행할 때 자동으로 잠금을 풉니다. 기본은 꺼져 있습니다.</dd></div>
+          <div><dt>그룹과 즐겨찾기</dt><dd>8가지 색으로 그룹을 구분하고, 제목·최근 수정·즐겨찾기 순으로 정렬합니다.</dd></div>
+          <div><dt>라이트·다크 테마</dt><dd>시스템 설정을 따르거나 직접 고를 수 있습니다.</dd></div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="wrap">
+      <h2>설치</h2>
+      <p class="intro">설치 파일은 <a href="https://github.com/sizzlei/BoxPassword/releases/latest">GitHub Releases</a>에 있습니다. 정식 코드 서명을 받지 않은 빌드라서 처음 실행할 때 운영체제 경고를 한 번 넘겨야 합니다.</p>
+
+      <div class="install">
+        <div>
+          <h3>macOS</h3>
+          <p class="req">macOS 11 이상, Apple Silicon(M1 이후). Intel Mac용 빌드는 없습니다.</p>
+          <ol>
+            <li><code>.dmg</code>를 내려받아 열고 BoxPassword를 응용 프로그램 폴더로 옮깁니다.</li>
+            <li>“확인되지 않은 개발자” 경고가 나오면 앱을 우클릭해 <strong>열기</strong>를 고르거나, 터미널에서 아래 명령을 한 번 실행합니다.</li>
+          </ol>
+          <pre><code>xattr -dr com.apple.quarantine /Applications/BoxPassword.app</code></pre>
+        </div>
+        <div>
+          <h3>Windows</h3>
+          <p class="req">Windows 10(1809 이상) 또는 11, x64.</p>
+          <ol>
+            <li><code>.msi</code> 또는 <code>-setup.exe</code> 중 하나를 내려받아 실행합니다.</li>
+            <li>SmartScreen 경고가 나오면 <strong>추가 정보</strong>를 누른 뒤 <strong>실행</strong>을 고릅니다.</li>
+            <li>Windows 10에서 화면이 뜨지 않으면 WebView2 런타임을 설치합니다.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="source">
+        <h3>소스에서 빌드하기</h3>
+        <p>Rust(stable), Node.js 20 이상, Tauri CLI v2가 필요합니다. 준비 과정은 <a href="guide.html?doc=SETUP_MAC">macOS 빌드 환경</a>과 <a href="guide.html?doc=SETUP_WIN">Windows 빌드 환경</a> 문서에 있습니다.</p>
+        <pre><code>git clone https://github.com/sizzlei/BoxPassword.git
+cd BoxPassword/crates/bp-app
+cargo tauri dev</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="shortcuts">
+    <div class="wrap">
+      <h2>단축키</h2>
+      <table class="keys">
+        <thead><tr><th>동작</th><th>macOS</th><th>Windows</th></tr></thead>
+        <tbody>
+          <tr><td>Quick Search (어디서든)</td><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd></td><td><kbd>Win</kbd> <kbd>Shift</kbd> <kbd>K</kbd></td></tr>
+          <tr><td>새 항목</td><td><kbd>⌘</kbd> <kbd>N</kbd></td><td><kbd>Ctrl</kbd> <kbd>N</kbd></td></tr>
+          <tr><td>검색</td><td><kbd>⌘</kbd> <kbd>F</kbd></td><td><kbd>Ctrl</kbd> <kbd>F</kbd></td></tr>
+          <tr><td>Vault 잠그기</td><td><kbd>⌘</kbd> <kbd>L</kbd></td><td><kbd>Ctrl</kbd> <kbd>L</kbd></td></tr>
+          <tr><td>모달·팝오버 닫기</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section" id="limits">
+    <div class="wrap">
+      <h2>쓰기 전에 알아둘 점</h2>
+      <ul class="limits">
+        <li><strong>마스터 비밀번호를 잊으면 복구할 수 없습니다.</strong>복구용 뒷문이 없습니다. 비밀번호를 기억하는 시점의 백업 파일만이 유일한 대비책입니다.</li>
+        <li><strong>기기 간 동기화 기능이 없습니다.</strong>Vault 파일을 iCloud Drive나 Dropbox 폴더에 두고 <code>BOX_PASSWORD_VAULT_PATH</code> 환경 변수로 가리키는 방법은 있지만, 두 기기에서 동시에 고치면 충돌은 직접 풀어야 합니다.</li>
+        <li><strong>자동 입력을 하지 않습니다.</strong>패스워드는 항상 클립보드를 거쳐 전달됩니다. 브라우저 확장도 아직 없습니다.</li>
+        <li><strong>개인 프로젝트입니다.</strong>외부 보안 감사를 받지 않았습니다. 코드는 모두 공개되어 있으니 직접 확인할 수 있습니다.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>BoxPassword</span>
+    <a href="guide.html">사용 가이드</a>
+    <a href="https://github.com/sizzlei/BoxPassword">소스 코드</a>
+    <a href="https://github.com/sizzlei/BoxPassword/releases">릴리스</a>
+    <a href="https://github.com/sizzlei/BoxPassword/issues">문제 신고</a>
+  </div>
+</footer>
+
+</body>
+</html>
