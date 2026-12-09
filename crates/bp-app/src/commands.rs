@@ -1001,3 +1001,21 @@ pub fn set_favorite(
     }
     result
 }
+
+/// 항목 URL 을 OS 기본 브라우저로 엽니다. http(s) 만 허용합니다
+/// (`javascript:` · `file:` · 앱 커스텀 스킴 등은 거부).
+#[tauri::command]
+pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("http(s) 주소만 열 수 있습니다".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("주소에 공백 · 제어 문자가 있습니다".into());
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| e.to_string())
+}
