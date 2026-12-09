@@ -54,7 +54,11 @@ pub struct TotpConfig {
 
 impl Default for TotpConfig {
     fn default() -> Self {
-        Self { algorithm: Algorithm::default(), period: DEFAULT_PERIOD, digits: DEFAULT_DIGITS }
+        Self {
+            algorithm: Algorithm::default(),
+            period: DEFAULT_PERIOD,
+            digits: DEFAULT_DIGITS,
+        }
     }
 }
 
@@ -98,7 +102,11 @@ pub fn code_at(secret: &[u8], unix_secs: u64, config: &TotpConfig) -> (String, u
     let step = unix_secs / period;
     let remaining = period - (unix_secs % period);
     let code = hotp_with(secret, step, config.algorithm, config.digits);
-    (format!("{:0width$}", code, width = config.digits as usize), remaining, period)
+    (
+        format!("{:0width$}", code, width = config.digits as usize),
+        remaining,
+        period,
+    )
 }
 
 pub fn current_with(secret: &[u8], config: &TotpConfig) -> (String, u64, u64) {
@@ -123,18 +131,30 @@ pub fn parse(input: &str) -> Result<ParsedTotp, String> {
             .ok_or_else(|| "otpauth URL에 쿼리가 없습니다".to_string())?;
         let mut secret: Option<String> = None;
         for kv in query.split('&') {
-            let Some((k, v)) = kv.split_once('=') else { continue };
+            let Some((k, v)) = kv.split_once('=') else {
+                continue;
+            };
             // URL decode minimal — 우리 케이스에는 거의 +/% 없음
             match k.to_ascii_lowercase().as_str() {
                 "secret" => secret = Some(v.to_string()),
                 "algorithm" => {
-                    if let Some(a) = Algorithm::parse(v) { config.algorithm = a; }
+                    if let Some(a) = Algorithm::parse(v) {
+                        config.algorithm = a;
+                    }
                 }
                 "period" => {
-                    if let Ok(p) = v.parse::<u64>() { if p > 0 && p <= 3600 { config.period = p; } }
+                    if let Ok(p) = v.parse::<u64>() {
+                        if p > 0 && p <= 3600 {
+                            config.period = p;
+                        }
+                    }
                 }
                 "digits" => {
-                    if let Ok(d) = v.parse::<u32>() { if (6..=10).contains(&d) { config.digits = d; } }
+                    if let Ok(d) = v.parse::<u32>() {
+                        if (6..=10).contains(&d) {
+                            config.digits = d;
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -170,7 +190,15 @@ mod tests {
     #[test]
     fn rfc6238_vector_sha1_first() {
         let secret = b"12345678901234567890";
-        let (code, _r, _p) = code_at(secret, 59, &TotpConfig { algorithm: Algorithm::Sha1, period: 30, digits: 6 });
+        let (code, _r, _p) = code_at(
+            secret,
+            59,
+            &TotpConfig {
+                algorithm: Algorithm::Sha1,
+                period: 30,
+                digits: 6,
+            },
+        );
         assert_eq!(code, "287082");
     }
 
@@ -178,8 +206,15 @@ mod tests {
     fn rfc6238_vector_sha256_t1() {
         // RFC 6238 부록 B SHA-256 키는 32바이트 ASCII "12345678901234567890123456789012"
         let secret = b"12345678901234567890123456789012";
-        let (code, _, _) = code_at(secret, 59,
-            &TotpConfig { algorithm: Algorithm::Sha256, period: 30, digits: 8 });
+        let (code, _, _) = code_at(
+            secret,
+            59,
+            &TotpConfig {
+                algorithm: Algorithm::Sha256,
+                period: 30,
+                digits: 8,
+            },
+        );
         // RFC 표기 46119246 — 8자리 일치.
         assert_eq!(code, "46119246");
     }
@@ -187,8 +222,15 @@ mod tests {
     #[test]
     fn rfc6238_vector_sha512_t1() {
         let secret = b"1234567890123456789012345678901234567890123456789012345678901234";
-        let (code, _, _) = code_at(secret, 59,
-            &TotpConfig { algorithm: Algorithm::Sha512, period: 30, digits: 8 });
+        let (code, _, _) = code_at(
+            secret,
+            59,
+            &TotpConfig {
+                algorithm: Algorithm::Sha512,
+                period: 30,
+                digits: 8,
+            },
+        );
         // RFC 표기 90693936
         assert_eq!(code, "90693936");
     }

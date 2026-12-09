@@ -35,7 +35,11 @@ pub fn generate_random(p: &PasswordPolicy) -> GenResult<String> {
     }
     if p.symbol {
         let custom = p.symbol_set.as_deref().unwrap_or("");
-        let base: &[u8] = if custom.is_empty() { SYMBOL } else { custom.as_bytes() };
+        let base: &[u8] = if custom.is_empty() {
+            SYMBOL
+        } else {
+            custom.as_bytes()
+        };
         classes.push(filter_pool(base, p));
     }
 
@@ -43,7 +47,9 @@ pub fn generate_random(p: &PasswordPolicy) -> GenResult<String> {
         return Err(GenError::Policy("no character classes enabled".into()));
     }
     if classes.iter().any(|c| c.is_empty()) {
-        return Err(GenError::Policy("a class became empty after exclusions".into()));
+        return Err(GenError::Policy(
+            "a class became empty after exclusions".into(),
+        ));
     }
 
     let mut rng = OsRng;
@@ -53,7 +59,9 @@ pub fn generate_random(p: &PasswordPolicy) -> GenResult<String> {
 
     if p.require_each_class {
         if classes.len() > len {
-            return Err(GenError::Policy("length too short for required classes".into()));
+            return Err(GenError::Policy(
+                "length too short for required classes".into(),
+            ));
         }
         for c in &classes {
             chars.push(*c.choose(&mut rng).unwrap());
@@ -194,7 +202,10 @@ mod tests {
             let has_upper = pw.chars().any(|c| c.is_ascii_uppercase());
             let has_digit = pw.chars().any(|c| c.is_ascii_digit());
             let has_symbol = pw.chars().any(|c| !c.is_ascii_alphanumeric());
-            assert!(has_lower && has_upper && has_digit && has_symbol, "missing class in {pw}");
+            assert!(
+                has_lower && has_upper && has_digit && has_symbol,
+                "missing class in {pw}"
+            );
         }
     }
 
@@ -204,7 +215,11 @@ mod tests {
         for _ in 0..20 {
             let pw = generate_random(&pol).unwrap();
             for c in CONFUSABLE.iter() {
-                assert!(!pw.as_bytes().contains(c), "confusable {} in {pw}", *c as char);
+                assert!(
+                    !pw.as_bytes().contains(c),
+                    "confusable {} in {pw}",
+                    *c as char
+                );
             }
         }
     }

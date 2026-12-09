@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind")]
 pub enum GeneratorMode {
     Random,
-    Passphrase { words: u8, separator: String, capitalize: bool },
+    Passphrase {
+        words: u8,
+        separator: String,
+        capitalize: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

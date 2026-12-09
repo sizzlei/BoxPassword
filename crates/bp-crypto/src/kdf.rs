@@ -26,7 +26,11 @@ pub struct KdfParams {
 
 impl Default for KdfParams {
     fn default() -> Self {
-        Self { memory_kib: 64 * 1024, iterations: 3, parallelism: 1 }
+        Self {
+            memory_kib: 64 * 1024,
+            iterations: 3,
+            parallelism: 1,
+        }
     }
 }
 
@@ -69,7 +73,11 @@ mod tests {
 
     fn fast_params() -> KdfParams {
         // 테스트 속도를 위해 의도적으로 약한 파라미터.
-        KdfParams { memory_kib: 8 * 1024, iterations: 1, parallelism: 1 }
+        KdfParams {
+            memory_kib: 8 * 1024,
+            iterations: 1,
+            parallelism: 1,
+        }
     }
 
     #[test]

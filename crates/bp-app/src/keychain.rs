@@ -31,7 +31,9 @@ pub fn save(key: &[u8]) -> Result<(), String> {
 
 pub fn load() -> Result<Vec<u8>, String> {
     let e = entry()?;
-    let b64 = e.get_password().map_err(|e| format!("keychain load: {e}"))?;
+    let b64 = e
+        .get_password()
+        .map_err(|e| format!("keychain load: {e}"))?;
     BASE64
         .decode(b64.as_bytes())
         .map_err(|e| format!("keychain base64 decode: {e}"))
@@ -39,9 +41,7 @@ pub fn load() -> Result<Vec<u8>, String> {
 
 pub fn clear() -> Result<(), String> {
     // delete_credential 은 항목이 없으면 에러를 낼 수 있으므로 무시.
-    let _ = entry().and_then(|e| {
-        e.delete_credential().map_err(|err| format!("{err}"))
-    });
+    let _ = entry().and_then(|e| e.delete_credential().map_err(|err| format!("{err}")));
     Ok(())
 }
 
@@ -53,7 +53,10 @@ pub fn has_entry_detailed() -> (bool, Option<String>) {
     };
     match e.get_password() {
         Ok(_) => (true, None),
-        Err(KeyringError::NoEntry) => (false, Some("NoEntry (저장되지 않았거나 OS가 접근을 차단)".into())),
+        Err(KeyringError::NoEntry) => (
+            false,
+            Some("NoEntry (저장되지 않았거나 OS가 접근을 차단)".into()),
+        ),
         Err(err) => (false, Some(format!("get_password 실패: {err}"))),
     }
 }

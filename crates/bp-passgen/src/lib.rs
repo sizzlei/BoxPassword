@@ -33,9 +33,11 @@ pub fn generate(policy: &PasswordPolicy, count: usize) -> GenResult<Vec<String>>
     for _ in 0..count {
         let s = match &policy.mode {
             GeneratorMode::Random => generate_random(policy)?,
-            GeneratorMode::Passphrase { words, separator, capitalize } => {
-                generate_passphrase(*words, separator, *capitalize)?
-            }
+            GeneratorMode::Passphrase {
+                words,
+                separator,
+                capitalize,
+            } => generate_passphrase(*words, separator, *capitalize)?,
         };
         out.push(s);
     }

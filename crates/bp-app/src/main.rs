@@ -114,7 +114,9 @@ pub fn ensure_unlocked_via_keychain(app: &AppHandle) -> bool {
 }
 
 fn tray_copy_entry(app: &AppHandle, entry_id_str: &str) {
-    let Some(id) = bp_core::EntryId::parse(entry_id_str) else { return };
+    let Some(id) = bp_core::EntryId::parse(entry_id_str) else {
+        return;
+    };
     if !ensure_unlocked_via_keychain(app) {
         let _ = app.emit("bp:tray-needs-unlock", entry_id_str.to_string());
         return;
@@ -133,14 +135,28 @@ fn tray_copy_entry(app: &AppHandle, entry_id_str: &str) {
 fn tray_generate(app: &AppHandle, kind: &str) {
     use bp_core::{GeneratorMode, PasswordPolicy};
     let policy = match kind {
-        "random-20" => PasswordPolicy { length: 20, ..PasswordPolicy::default() },
-        "random-32" => PasswordPolicy { length: 32, ..PasswordPolicy::default() },
+        "random-20" => PasswordPolicy {
+            length: 20,
+            ..PasswordPolicy::default()
+        },
+        "random-32" => PasswordPolicy {
+            length: 32,
+            ..PasswordPolicy::default()
+        },
         "passphrase-5" => PasswordPolicy {
-            mode: GeneratorMode::Passphrase { words: 5, separator: "-".into(), capitalize: true },
+            mode: GeneratorMode::Passphrase {
+                words: 5,
+                separator: "-".into(),
+                capitalize: true,
+            },
             ..PasswordPolicy::default()
         },
         "passphrase-7" => PasswordPolicy {
-            mode: GeneratorMode::Passphrase { words: 7, separator: "-".into(), capitalize: true },
+            mode: GeneratorMode::Passphrase {
+                words: 7,
+                separator: "-".into(),
+                capitalize: true,
+            },
             ..PasswordPolicy::default()
         },
         _ => return,
@@ -251,7 +267,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 pub fn refresh_tray(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id("bp-tray") else { return };
+    let Some(tray) = app.tray_by_id("bp-tray") else {
+        return;
+    };
     if let Ok(menu) = build_tray_menu(app) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -375,7 +393,9 @@ fn main() {
                     let mut guard = state.lock().expect("AppState mutex poisoned");
                     match guard.vault.unlock_with_key(key) {
                         Ok(_) => tracing::info!("auto-unlocked from keychain"),
-                        Err(e) => tracing::warn!(error = %e, "keychain key did not verify; clearing"),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "keychain key did not verify; clearing")
+                        }
                     }
                 }
             }

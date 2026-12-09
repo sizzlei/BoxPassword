@@ -26,7 +26,13 @@ pub fn seal(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> CryptoResult<Vec<u8
     random_bytes(&mut nonce_bytes)?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ct = cipher
-        .encrypt(nonce, Payload { msg: plaintext, aad })
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .map_err(|_| CryptoError::Aead)?;
 
     let mut out = Vec::with_capacity(SEAL_HEADER_LEN + ct.len());
@@ -75,14 +81,20 @@ mod tests {
         let key = [7u8; 32];
         let bad = [8u8; 32];
         let sealed = seal(&key, b"hi", b"aad").unwrap();
-        assert!(matches!(open(&bad, &sealed, b"aad"), Err(CryptoError::Aead)));
+        assert!(matches!(
+            open(&bad, &sealed, b"aad"),
+            Err(CryptoError::Aead)
+        ));
     }
 
     #[test]
     fn wrong_aad_fails() {
         let key = [7u8; 32];
         let sealed = seal(&key, b"hi", b"correct").unwrap();
-        assert!(matches!(open(&key, &sealed, b"wrong"), Err(CryptoError::Aead)));
+        assert!(matches!(
+            open(&key, &sealed, b"wrong"),
+            Err(CryptoError::Aead)
+        ));
     }
 
     #[test]
@@ -91,7 +103,10 @@ mod tests {
         let mut sealed = seal(&key, b"hi", b"aad").unwrap();
         let n = sealed.len();
         sealed[n - 1] ^= 0x01;
-        assert!(matches!(open(&key, &sealed, b"aad"), Err(CryptoError::Aead)));
+        assert!(matches!(
+            open(&key, &sealed, b"aad"),
+            Err(CryptoError::Aead)
+        ));
     }
 
     #[test]
@@ -99,13 +114,19 @@ mod tests {
         let key = [7u8; 32];
         let a = seal(&key, b"same", b"aad").unwrap();
         let b = seal(&key, b"same", b"aad").unwrap();
-        assert_ne!(a, b, "재봉인 시 nonce가 같으면 평문이 같아도 다른 결과가 나와야 합니다");
+        assert_ne!(
+            a, b,
+            "재봉인 시 nonce가 같으면 평문이 같아도 다른 결과가 나와야 합니다"
+        );
     }
 
     #[test]
     fn short_bytes_rejected() {
         let key = [7u8; 32];
         assert!(matches!(open(&key, &[], b""), Err(CryptoError::Format)));
-        assert!(matches!(open(&key, &[1, 1, 0, 0], b""), Err(CryptoError::Format)));
+        assert!(matches!(
+            open(&key, &[1, 1, 0, 0], b""),
+            Err(CryptoError::Format)
+        ));
     }
 }

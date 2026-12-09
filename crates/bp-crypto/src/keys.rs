@@ -25,7 +25,9 @@ impl MasterKey {
 
 impl std::fmt::Debug for MasterKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MasterKey").field("bytes", &"<redacted>").finish()
+        f.debug_struct("MasterKey")
+            .field("bytes", &"<redacted>")
+            .finish()
     }
 }
 
@@ -50,7 +52,9 @@ impl VaultKey {
 
 impl std::fmt::Debug for VaultKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VaultKey").field("bytes", &"<redacted>").finish()
+        f.debug_struct("VaultKey")
+            .field("bytes", &"<redacted>")
+            .finish()
     }
 }
 

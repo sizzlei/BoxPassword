@@ -89,7 +89,9 @@ pub fn initialize_vault(
         Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
     };
     password.zeroize();
-    if result.is_ok() { crate::refresh_tray(&app); }
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }
 
@@ -109,12 +111,17 @@ pub fn unlock_vault(
         Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
     };
     password.zeroize();
-    if result.is_ok() { crate::refresh_tray(&app); }
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }
 
 #[tauri::command]
-pub fn lock_vault(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Result<AppVaultStatus, String> {
+pub fn lock_vault(
+    app: AppHandle,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<AppVaultStatus, String> {
     // keychain 자동 해제가 켜진 상태라면 vault.lock() 까지 가지 않고 UI 만
     // 잠금 상태로 표시 → 트레이 / Quick Search 가 계속 동작.
     // 키체인이 없다면 진짜로 vault.lock().
@@ -150,7 +157,12 @@ pub fn create_entry(
         let guard = lock(&state);
         guard
             .vault
-            .create_entry(&NewEntry { title, username, url, secret: secret.clone() })
+            .create_entry(&NewEntry {
+                title,
+                username,
+                url,
+                secret: secret.clone(),
+            })
             .map_err(err)?
     };
     secret.zeroize();
@@ -175,7 +187,10 @@ pub fn reveal_version_secret(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<String, String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
-    lock(&state).vault.reveal_version_secret(&id, version).map_err(err)
+    lock(&state)
+        .vault
+        .reveal_version_secret(&id, version)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -201,7 +216,9 @@ pub fn update_secret(
         .update_secret(&id, &new_secret, reason.as_deref())
         .map_err(err);
     new_secret.zeroize();
-    if result.is_ok() { crate::refresh_tray(&app); }
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }
 
@@ -213,8 +230,13 @@ pub fn restore_version(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<u32, String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
-    let result = lock(&state).vault.restore_version(&id, version).map_err(err);
-    if result.is_ok() { crate::refresh_tray(&app); }
+    let result = lock(&state)
+        .vault
+        .restore_version(&id, version)
+        .map_err(err);
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }
 
@@ -226,7 +248,9 @@ pub fn delete_entry(
 ) -> Result<(), String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
     let result = lock(&state).vault.delete_entry(&id).map_err(err);
-    if result.is_ok() { crate::refresh_tray(&app); }
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }
 
@@ -297,7 +321,10 @@ pub fn import_csv(
     let mut idx: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let aliases: &[(&str, &[&str])] = &[
         ("title", &["name", "title", "item name", "entry"]),
-        ("username", &["username", "user", "login_username", "email", "user name"]),
+        (
+            "username",
+            &["username", "user", "login_username", "email", "user name"],
+        ),
         ("password", &["password", "login_password", "pass"]),
         ("url", &["url", "website", "login_uri", "uri", "site"]),
         ("notes", &["notes", "note", "comments", "extra"]),
@@ -343,7 +370,10 @@ pub fn import_csv(
             }
         };
         let get = |key: &str| -> Option<String> {
-            idx.get(key).and_then(|i| row.get(*i)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            idx.get(key)
+                .and_then(|i| row.get(*i))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
         };
         let Some(title) = get("title") else {
             skipped += 1;
@@ -435,7 +465,12 @@ pub fn import_csv(
     }
 
     crate::refresh_tray(&app);
-    Ok(ImportCsvResult { imported, skipped, created_groups, errors })
+    Ok(ImportCsvResult {
+        imported,
+        skipped,
+        created_groups,
+        errors,
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -470,9 +505,7 @@ pub async fn export_vault(
     let Some(file_path) = path_opt else {
         return Ok(None);
     };
-    let dest = file_path
-        .into_path()
-        .map_err(|e| format!("path: {e}"))?;
+    let dest = file_path.into_path().map_err(|e| format!("path: {e}"))?;
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -511,9 +544,7 @@ pub async fn import_vault(
         password.zeroize();
         return Ok(None);
     };
-    let src = file_path
-        .into_path()
-        .map_err(|e| format!("path: {e}"))?;
+    let src = file_path.into_path().map_err(|e| format!("path: {e}"))?;
 
     // 2) 디코딩
     let backup_bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
@@ -587,7 +618,9 @@ pub fn copy_to_clipboard(
     let expected_hash = hash_text(&secret);
     secret.zeroize();
 
-    let delay = delay_ms.unwrap_or(CLIPBOARD_CLEAR_AFTER_MS_DEFAULT).max(1000);
+    let delay = delay_ms
+        .unwrap_or(CLIPBOARD_CLEAR_AFTER_MS_DEFAULT)
+        .max(1000);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(delay));
         if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -750,7 +783,10 @@ pub fn create_group(
     color: Option<String>,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<i64, String> {
-    lock(&state).vault.create_group(&name, color.as_deref()).map_err(err)
+    lock(&state)
+        .vault
+        .create_group(&name, color.as_deref())
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -759,7 +795,10 @@ pub fn rename_group(
     name: String,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<(), String> {
-    lock(&state).vault.rename_group(group_id, &name).map_err(err)
+    lock(&state)
+        .vault
+        .rename_group(group_id, &name)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -768,7 +807,10 @@ pub fn set_group_color(
     color: Option<String>,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<(), String> {
-    lock(&state).vault.set_group_color(group_id, color.as_deref()).map_err(err)
+    lock(&state)
+        .vault
+        .set_group_color(group_id, color.as_deref())
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -783,7 +825,10 @@ pub fn assign_entry_group(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<(), String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
-    lock(&state).vault.assign_entry_group(&id, group_id).map_err(err)
+    lock(&state)
+        .vault
+        .assign_entry_group(&id, group_id)
+        .map_err(err)
 }
 
 /// 항목의 즐겨찾기 토글.
@@ -815,7 +860,8 @@ pub fn keychain_save_current(state: State<'_, Mutex<AppState>>) -> Result<(), St
         let guard = lock(&state);
         guard.vault.vault_key_bytes()
     };
-    let mut key = key_opt.ok_or_else(|| "vault 가 잠겨 있습니다 — 먼저 잠금 해제하세요".to_string())?;
+    let mut key =
+        key_opt.ok_or_else(|| "vault 가 잠겨 있습니다 — 먼저 잠금 해제하세요".to_string())?;
     let result = crate::keychain::save(&key);
     key.zeroize();
     result
@@ -939,7 +985,9 @@ pub fn entry_totp_code(
 ) -> Result<Option<TotpCode>, String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
     let full = lock(&state).vault.reveal_totp_full(&id).map_err(err)?;
-    let Some((mut seed, algo, period, digits)) = full else { return Ok(None) };
+    let Some((mut seed, algo, period, digits)) = full else {
+        return Ok(None);
+    };
     let config = bp_crypto::totp::TotpConfig {
         algorithm: algo
             .as_deref()
@@ -950,7 +998,11 @@ pub fn entry_totp_code(
     };
     let (code, remaining_seconds, period) = bp_crypto::totp::current_with(&seed, &config);
     seed.zeroize();
-    Ok(Some(TotpCode { code, remaining_seconds, period }))
+    Ok(Some(TotpCode {
+        code,
+        remaining_seconds,
+        period,
+    }))
 }
 
 #[tauri::command]
@@ -977,6 +1029,8 @@ pub fn set_favorite(
 ) -> Result<(), String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
     let result = lock(&state).vault.set_favorite(&id, favorite).map_err(err);
-    if result.is_ok() { crate::refresh_tray(&app); }
+    if result.is_ok() {
+        crate::refresh_tray(&app);
+    }
     result
 }

@@ -13,9 +13,9 @@ type TotpRow = (Option<Vec<u8>>, Option<String>, Option<i64>, Option<i64>);
 type TotpRecord = (Vec<u8>, Option<String>, Option<u32>, Option<u32>);
 use bp_crypto::{aead, derive_master_key, KdfParams, VaultKey, KEY_LEN, SALT_LEN};
 use rusqlite::{params, Connection, OptionalExtension};
-use zeroize::Zeroize;
 use thiserror::Error;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use zeroize::Zeroize;
 
 const SCHEMA_VERSION: i32 = 1;
 const VAULT_KEY_AAD: &[u8] = b"box-password/vault_key/v1";
@@ -95,7 +95,11 @@ impl Vault {
         let conn = Connection::open(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let v = Self { conn, path, unlocked: None };
+        let v = Self {
+            conn,
+            path,
+            unlocked: None,
+        };
         v.bootstrap()?;
         Ok(v)
     }
@@ -104,7 +108,11 @@ impl Vault {
     pub fn open_in_memory() -> StorageResult<Self> {
         let conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let v = Self { conn, path: PathBuf::from(":memory:"), unlocked: None };
+        let v = Self {
+            conn,
+            path: PathBuf::from(":memory:"),
+            unlocked: None,
+        };
         v.bootstrap()?;
         Ok(v)
     }
@@ -208,8 +216,10 @@ impl Vault {
             |r| r.get(0),
         )?;
         if n == 0 {
-            self.conn
-                .execute(&format!("ALTER TABLE {} ADD COLUMN {} {}", table, col, decl), [])?;
+            self.conn.execute(
+                &format!("ALTER TABLE {} ADD COLUMN {} {}", table, col, decl),
+                [],
+            )?;
         }
         Ok(())
     }
@@ -227,9 +237,11 @@ impl Vault {
     }
 
     pub fn is_initialized(&self) -> StorageResult<bool> {
-        let n: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM vault_meta WHERE id = 1", [], |r| r.get(0))?;
+        let n: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM vault_meta WHERE id = 1", [], |r| {
+                    r.get(0)
+                })?;
         Ok(n > 0)
     }
 
@@ -243,7 +255,9 @@ impl Vault {
             return Err(StorageError::AlreadyInitialized);
         }
         if password.len() < 8 {
-            return Err(StorageError::Schema("master password must be ≥ 8 chars".into()));
+            return Err(StorageError::Schema(
+                "master password must be ≥ 8 chars".into(),
+            ));
         }
         let kdf_params = KdfParams::default();
         let mut salt = [0u8; SALT_LEN];
@@ -254,7 +268,9 @@ impl Vault {
         let sealed = aead::seal(&master, vault_key.as_bytes(), VAULT_KEY_AAD)?;
         master.zeroize();
 
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         self.conn.execute(
             r#"INSERT INTO vault_meta (id, schema_version, kdf_params, salt, vault_key_sealed, created_at)
                VALUES (1, ?1, ?2, ?3, ?4, ?5)"#,
@@ -270,8 +286,8 @@ impl Vault {
     pub fn unlock(&mut self, password: &str) -> StorageResult<()> {
         let (kdf_params, salt, sealed) = self.load_meta()?;
         let mut master = derive_master_key(password.as_bytes(), &salt, &kdf_params)?;
-        let mut vk_bytes = aead::open(&master, &sealed, VAULT_KEY_AAD)
-            .map_err(|_| StorageError::InvalidMaster)?;
+        let mut vk_bytes =
+            aead::open(&master, &sealed, VAULT_KEY_AAD).map_err(|_| StorageError::InvalidMaster)?;
         master.zeroize();
 
         if vk_bytes.len() != KEY_LEN {
@@ -316,14 +332,18 @@ impl Vault {
                 _ => return Err(StorageError::InvalidMaster),
             }
         }
-        self.unlocked = Some(UnlockedSession { vault_key: VaultKey::from_bytes(buf) });
+        self.unlocked = Some(UnlockedSession {
+            vault_key: VaultKey::from_bytes(buf),
+        });
         Ok(())
     }
 
     /// 현재 잠금 해제 상태의 vault_key 바이트열 사본을 반환합니다.
     /// 외부 보관소(Keychain 등)에 옮길 때만 사용. 호출자는 즉시 zeroize 책임.
     pub fn vault_key_bytes(&self) -> Option<Vec<u8>> {
-        self.unlocked.as_ref().map(|s| s.vault_key.as_bytes().to_vec())
+        self.unlocked
+            .as_ref()
+            .map(|s| s.vault_key.as_bytes().to_vec())
     }
 
     fn ensure_vault_key_check(&self, vault_key: &VaultKey) -> StorageResult<()> {
@@ -337,7 +357,11 @@ impl Vault {
             .optional()?
             .flatten();
         if existing.is_none() {
-            let sealed = aead::seal(vault_key.as_bytes(), VAULT_KEY_CHECK_PLAIN, VAULT_KEY_CHECK_AAD)?;
+            let sealed = aead::seal(
+                vault_key.as_bytes(),
+                VAULT_KEY_CHECK_PLAIN,
+                VAULT_KEY_CHECK_AAD,
+            )?;
             self.conn.execute(
                 "UPDATE vault_meta SET vault_key_check = ?1 WHERE id = 1",
                 params![sealed],
@@ -361,7 +385,13 @@ impl Vault {
             .query_row(
                 "SELECT kdf_params, salt, vault_key_sealed FROM vault_meta WHERE id = 1",
                 [],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, Vec<u8>>(2)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or(StorageError::NotInitialized)?;
@@ -379,8 +409,14 @@ impl Vault {
         let session = self.require_unlocked()?;
         let id = EntryId::new();
         let aad = format!("{}{}", SECRET_AAD_PREFIX, id);
-        let sealed = aead::seal(session.vault_key.as_bytes(), new.secret.as_bytes(), aad.as_bytes())?;
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let sealed = aead::seal(
+            session.vault_key.as_bytes(),
+            new.secret.as_bytes(),
+            aad.as_bytes(),
+        )?;
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         self.conn.execute(
             r#"INSERT INTO entries (id, title, username, url, secret_cipher, current_version, updated_at)
                VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)"#,
@@ -458,7 +494,9 @@ impl Vault {
         if name.is_empty() {
             return Err(StorageError::Schema("group name cannot be empty".into()));
         }
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         self.conn.execute(
             "INSERT INTO groups (name, color, created_at) VALUES (?1, ?2, ?3)",
             params![name, color, now],
@@ -472,9 +510,10 @@ impl Vault {
         if name.is_empty() {
             return Err(StorageError::Schema("group name cannot be empty".into()));
         }
-        let n = self
-            .conn
-            .execute("UPDATE groups SET name = ?1 WHERE id = ?2", params![name, id])?;
+        let n = self.conn.execute(
+            "UPDATE groups SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
         if n == 0 {
             return Err(StorageError::NotFound);
         }
@@ -483,9 +522,10 @@ impl Vault {
 
     pub fn set_group_color(&self, id: i64, color: Option<&str>) -> StorageResult<()> {
         let _ = self.require_unlocked()?;
-        let n = self
-            .conn
-            .execute("UPDATE groups SET color = ?1 WHERE id = ?2", params![color, id])?;
+        let n = self.conn.execute(
+            "UPDATE groups SET color = ?1 WHERE id = ?2",
+            params![color, id],
+        )?;
         if n == 0 {
             return Err(StorageError::NotFound);
         }
@@ -495,8 +535,10 @@ impl Vault {
     pub fn delete_group(&self, id: i64) -> StorageResult<()> {
         let _ = self.require_unlocked()?;
         // SET NULL을 직접 적용
-        self.conn
-            .execute("UPDATE entries SET group_id = NULL WHERE group_id = ?1", params![id])?;
+        self.conn.execute(
+            "UPDATE entries SET group_id = NULL WHERE group_id = ?1",
+            params![id],
+        )?;
         let n = self
             .conn
             .execute("DELETE FROM groups WHERE id = ?1", params![id])?;
@@ -534,13 +576,17 @@ impl Vault {
                 |r| r.get(0),
             )
             .optional()?;
-        let Some(opt_sealed) = row else { return Err(StorageError::NotFound) };
-        let Some(sealed) = opt_sealed else { return Ok(None) };
+        let Some(opt_sealed) = row else {
+            return Err(StorageError::NotFound);
+        };
+        let Some(sealed) = opt_sealed else {
+            return Ok(None);
+        };
         let aad = format!("{}{}", NOTES_AAD_PREFIX, id);
         let pt = aead::open(session.vault_key.as_bytes(), &sealed, aad.as_bytes())?;
-        Ok(Some(
-            String::from_utf8(pt).map_err(|_| StorageError::Corrupt("notes utf-8".into()))?,
-        ))
+        Ok(Some(String::from_utf8(pt).map_err(|_| {
+            StorageError::Corrupt("notes utf-8".into())
+        })?))
     }
 
     pub fn set_notes(&self, id: &EntryId, notes: &str) -> StorageResult<()> {
@@ -549,7 +595,11 @@ impl Vault {
         let cipher: Option<Vec<u8>> = if notes.is_empty() {
             None
         } else {
-            Some(aead::seal(session.vault_key.as_bytes(), notes.as_bytes(), aad.as_bytes())?)
+            Some(aead::seal(
+                session.vault_key.as_bytes(),
+                notes.as_bytes(),
+                aad.as_bytes(),
+            )?)
         };
         let n = self.conn.execute(
             "UPDATE entries SET notes_cipher = ?1 WHERE id = ?2 AND deleted_at IS NULL",
@@ -612,7 +662,8 @@ impl Vault {
     }
 
     pub fn reveal_totp_seed(&self, id: &EntryId) -> StorageResult<Option<Vec<u8>>> {
-        self.reveal_totp_full(id).map(|opt| opt.map(|(seed, _, _, _)| seed))
+        self.reveal_totp_full(id)
+            .map(|opt| opt.map(|(seed, _, _, _)| seed))
     }
 
     // TOTP DB 행 → 메모리 표현 (clippy::type_complexity 회피)
@@ -634,7 +685,9 @@ impl Vault {
         let Some((opt_sealed, alg, period, digits)) = row else {
             return Err(StorageError::NotFound);
         };
-        let Some(sealed) = opt_sealed else { return Ok(None) };
+        let Some(sealed) = opt_sealed else {
+            return Ok(None);
+        };
         let aad = format!("{}{}", TOTP_AAD_PREFIX, id);
         let pt = aead::open(session.vault_key.as_bytes(), &sealed, aad.as_bytes())?;
         Ok(Some((
@@ -700,7 +753,9 @@ impl Vault {
             "UPDATE entries SET favorite = ?1 WHERE id = ?2 AND deleted_at IS NULL",
             params![if favorite { 1i64 } else { 0i64 }, id.to_string()],
         )?;
-        if n == 0 { return Err(StorageError::NotFound); }
+        if n == 0 {
+            return Err(StorageError::NotFound);
+        }
         Ok(())
     }
 
@@ -741,10 +796,9 @@ impl Vault {
     /// 항목과 모든 버전 이력을 영구 삭제합니다. (entry_versions는 FK ON DELETE CASCADE)
     pub fn delete_entry(&self, id: &EntryId) -> StorageResult<()> {
         let _ = self.require_unlocked()?;
-        let n = self.conn.execute(
-            "DELETE FROM entries WHERE id = ?1",
-            params![id.to_string()],
-        )?;
+        let n = self
+            .conn
+            .execute("DELETE FROM entries WHERE id = ?1", params![id.to_string()])?;
         if n == 0 {
             return Err(StorageError::NotFound);
         }
@@ -848,9 +902,9 @@ impl Vault {
             return Err(StorageError::Corrupt("bad backup magic".into()));
         }
         let header_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-        let total_header_end = 8usize.checked_add(header_len).ok_or_else(|| {
-            StorageError::Corrupt("header length overflow".into())
-        })?;
+        let total_header_end = 8usize
+            .checked_add(header_len)
+            .ok_or_else(|| StorageError::Corrupt("header length overflow".into()))?;
         if bytes.len() < total_header_end {
             return Err(StorageError::Corrupt("truncated header".into()));
         }
@@ -869,10 +923,9 @@ impl Vault {
             .decode(&header.salt_b64)
             .map_err(|e| StorageError::Corrupt(format!("salt base64: {e}")))?;
 
-        let mut backup_key =
-            derive_master_key(password.as_bytes(), &salt, &header.kdf_params)?;
-        let plain = aead::open(&backup_key, body, header_bytes)
-            .map_err(|_| StorageError::InvalidMaster);
+        let mut backup_key = derive_master_key(password.as_bytes(), &salt, &header.kdf_params)?;
+        let plain =
+            aead::open(&backup_key, body, header_bytes).map_err(|_| StorageError::InvalidMaster);
         backup_key.zeroize();
         plain
     }
@@ -893,8 +946,14 @@ impl Vault {
     ) -> StorageResult<u32> {
         let session = self.require_unlocked()?;
         let aad = format!("{}{}", SECRET_AAD_PREFIX, id);
-        let sealed = aead::seal(session.vault_key.as_bytes(), new_secret.as_bytes(), aad.as_bytes())?;
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let sealed = aead::seal(
+            session.vault_key.as_bytes(),
+            new_secret.as_bytes(),
+            aad.as_bytes(),
+        )?;
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
 
         let next: u32 = self
             .conn
@@ -1045,7 +1104,8 @@ mod tests {
         assert!(v.reveal_totp_seed(&id).unwrap().is_none());
 
         // 마스터 비번 변경: 잠그고 새 비번으로 다시 해제 가능, 옛 비번은 거부.
-        v.change_master_password("hunter2hunter", "another-strong-pw-1").unwrap();
+        v.change_master_password("hunter2hunter", "another-strong-pw-1")
+            .unwrap();
         v.lock();
         assert!(matches!(
             v.unlock("hunter2hunter"),
