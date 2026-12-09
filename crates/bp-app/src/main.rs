@@ -444,7 +444,8 @@ fn main() {
                     match guard.vault.unlock_with_key(key) {
                         Ok(_) => tracing::info!("auto-unlocked from keychain"),
                         Err(e) => {
-                            tracing::warn!(error = %e, "keychain key did not verify; clearing")
+                            tracing::warn!(error = %e, "keychain key did not verify; clearing");
+                            let _ = keychain::clear();
                         }
                     }
                 }

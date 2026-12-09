@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod fsperm;
+
 use bp_core::{EntryId, EntrySummary, EntryVersionSummary, GroupRow, NewEntry};
 
 // TOTP 행 / 레코드 별칭 — type_complexity lint 회피.
@@ -90,9 +92,11 @@ impl Vault {
     pub fn open<P: AsRef<Path>>(path: P) -> StorageResult<Self> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            fsperm::ensure_private_dir(parent)?;
         }
         let conn = Connection::open(&path)?;
+        // 새로 만든 파일도 기존 파일도 0600 으로(WAL · SHM 은 SQLite 가 본 파일 권한을 따름).
+        fsperm::restrict_file(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let v = Self {

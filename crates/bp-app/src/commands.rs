@@ -499,11 +499,8 @@ pub async fn export_vault(
     };
     let dest = file_path.into_path().map_err(|e| format!("path: {e}"))?;
 
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let len = bytes.len() as u64;
-    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    bp_storage::fsperm::write_private(&dest, &bytes).map_err(|e| e.to_string())?;
 
     Ok(Some(BackupResult {
         path: dest.to_string_lossy().into_owned(),
@@ -568,16 +565,29 @@ pub async fn import_vault(
             candidate
         };
         std::fs::rename(&vault_path, &final_bak).map_err(|e| e.to_string())?;
+        let _ = bp_storage::fsperm::restrict_file(&final_bak);
         bak_path = Some(final_bak.to_string_lossy().into_owned());
     }
 
-    if let Some(parent) = vault_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&vault_path, sqlite_bytes).map_err(|e| e.to_string())?;
+    bp_storage::fsperm::write_private(&vault_path, &sqlite_bytes).map_err(|e| e.to_string())?;
 
     // 4) 새 Vault 열기 (잠금 상태)
     guard.vault = Vault::open(&vault_path).map_err(err)?;
+    guard.ui_locked = false;
+
+    // 5) 키체인에 저장된 키가 복구한 vault 의 키와 다르면 지운다(다음 기동 때 엉뚱한 키로
+    //    자동 해제를 시도하지 않도록). 같은 vault 의 백업이면 키가 맞으므로 그대로 둔다.
+    if crate::keychain::has_entry() {
+        let matches = crate::keychain::load()
+            .ok()
+            .map(|k| guard.vault.unlock_with_key(k).is_ok())
+            .unwrap_or(false);
+        guard.vault.lock();
+        if !matches {
+            let _ = crate::keychain::clear();
+            tracing::info!("keychain key does not match restored vault; cleared");
+        }
+    }
 
     drop(guard);
     crate::refresh_tray(&app);
