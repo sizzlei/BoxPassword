@@ -92,3 +92,8 @@ body { overscroll-behavior: none; }
 /* 아이콘 레일(≤1200)에서는 바닥 패널을 숨긴다.
    TODO(argus): 프레임워크의 dual 레일 규칙에 .ag-sidebar__panel 숨김이 없다 — 프레임워크에 추가 후 이 줄을 지운다. */
 @media (max-width: 1200px) { .ag-app--dual .ag-sidebar__panel { display: none; } }
+
+/* 상단 바는 창 맨 위라 툴팁을 아래로 띄운다(위로 띄우면 창 밖으로 잘림).
+   TODO(argus): data-tip 에 위치 지정(아래 · 오른쪽)이 없다 — 프레임워크에 추가 후 이 규칙을 지운다. */
+.ag-topbar [data-tip]::after { bottom: auto; top: calc(100% + 8px); transform: translate(-50%, -4px); }
+.ag-topbar [data-tip]:hover::after, .ag-topbar [data-tip]:focus-visible::after { transform: translate(-50%, 0); }
