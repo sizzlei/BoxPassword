@@ -84,7 +84,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCNzYzNTAxQURENEU0MTIKUldRUzVOU3RBVFYyZTdBdkFySVozZXNrb3FuOG5mUEZXUlpzUGxDYUNVSCtlTDcrWHEvU096bjcK",
       "endpoints": [
         "https://github.com/sizzlei/BoxPassword/releases/latest/download/latest.json"
       ],
