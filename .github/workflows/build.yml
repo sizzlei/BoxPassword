@@ -159,7 +159,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          VERSION=$(python3 -c "import json;print(json.load(open('crates/bp-app/tauri.conf.json'))['version'])")
+          VERSION=$(python3 -c "import json;print(json.load(open('crates/bp-app/tauri.conf.json', encoding='utf-8'))['version'])")
           B="target/${{ matrix.target }}/release/bundle"
           mkdir -p dist
           if [ "${{ runner.os }}" = "macOS" ]; then
