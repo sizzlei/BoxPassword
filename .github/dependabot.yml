@@ -1,9 +1,18 @@
 version: 2
 updates:
+  # Rust 의존성: minor · patch 만 한 PR 로 묶어 받는다.
+  # 0.x 크레이트의 0.12 → 0.13 같은 올림은 Dependabot 이 semver-major 로 보고, 실제로도
+  # API 가 깨지는 경우가 많다(예: hmac 0.13 은 sha1 · sha2 0.11 과 함께 올려야 컴파일된다).
+  # 그래서 major 는 PR 을 만들지 않고, RustCrypto(hmac · sha1 · sha2 · aes-gcm · argon2 ·
+  # rand · getrandom) 처럼 같이 움직여야 하는 묶음은 손으로 한 번에 올린다.
+  # 취약점은 CI 의 cargo audit 가 잡는다.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-minor:
         update-types: [minor, patch]
