@@ -608,6 +608,22 @@
     </section>
 
     <!-- ===== Locked ===== -->
+    <section class="centered hidden" id="view-error">
+      <div class="auth-card">
+        <div class="auth-art" aria-hidden="true">
+          <svg width="64" height="64"><use href="#boxpassword-mark"/></svg>
+        </div>
+        <h1>Vault 를 열 수 없습니다</h1>
+        <p class="lead" id="error-text"></p>
+        <p class="lead" style="font-size: 12px">파일: <code id="error-path"></code></p>
+        <p class="lead" style="font-size: 12px">파일은 그대로 두었습니다. 최신 버전으로 업데이트하거나, 백업 파일로 복구할 수 있습니다(현재 파일은 <code>.bak</code> 으로 보존).</p>
+        <div class="btn-row" style="gap: 8px">
+          <button class="btn-ghost" id="error-update">업데이트 확인</button>
+          <button class="btn-primary" id="error-restore">백업에서 복구…</button>
+        </div>
+      </div>
+    </section>
+
     <section class="centered hidden" id="view-locked">
       <div class="auth-card">
         <div class="auth-art" aria-hidden="true">
@@ -694,6 +710,11 @@
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
             건강 검진
           </li>
+          <li id="trash-btn">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            휴지통
+            <span class="count" id="count-trash"></span>
+          </li>
           <li id="settings-btn">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.61.24 1.05.83 1.05 1.51H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             설정
@@ -750,6 +771,7 @@
         </div>
         <div id="detail-content" class="hidden"></div>
         <div id="health-content" class="health hidden"></div>
+        <div id="trash-content" class="health hidden"></div>
       </section>
     </section>
 
@@ -1005,6 +1027,63 @@
         <div style="color: var(--muted); font-size: 11px; margin-top: 6px">
           복사 직후 BoxPassword 메모리엔 SHA-256 해시만 남고 평문은 즉시 폐기됩니다.
           타이머 만료 시 클립보드 내용이 그대로면 비웁니다(사용자가 다른 것을 복사했다면 건드리지 않습니다).
+        </div>
+
+        <label style="margin-top: 16px">자동 백업</label>
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <input type="checkbox" id="set-backup-auto" style="width: auto" />
+            <label for="set-backup-auto" style="margin: 0; color: var(--fg); font-size: 12px">잠금 해제 상태에서 정해진 주기마다 백업 파일을 만듭니다</label>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <select id="set-backup-interval" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
+              <option value="1">매일</option>
+              <option value="3">3일마다</option>
+              <option value="7">7일마다</option>
+              <option value="14">14일마다</option>
+              <option value="30">30일마다</option>
+            </select>
+            <select id="set-backup-keep" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
+              <option value="3">최근 3개 보관</option>
+              <option value="5">최근 5개 보관</option>
+              <option value="8">최근 8개 보관</option>
+              <option value="15">최근 15개 보관</option>
+              <option value="30">최근 30개 보관</option>
+            </select>
+          </div>
+          <div style="color: var(--muted); font-size: 11px; word-break: break-all">폴더: <code id="set-backup-dir">-</code></div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <button class="btn-tiny" id="set-backup-pick">폴더 변경…</button>
+            <button class="btn-tiny" id="set-backup-reset">기본 폴더</button>
+            <button class="btn-tiny" id="set-backup-open">폴더 열기</button>
+            <button class="btn-tiny" id="set-backup-now">지금 백업</button>
+          </div>
+          <div style="color: var(--muted); font-size: 11px">
+            마지막 백업: <span id="set-backup-last">없음</span>.
+            파일 전체가 봉인되며 <b>백업한 시점의 마스터 비밀번호</b>로 「백업 복구」에서 엽니다. 클라우드 동기화 폴더를 고르면 다른 기기 분실에도 대비할 수 있습니다.
+          </div>
+        </div>
+
+        <label style="margin-top: 16px">휴지통 보관 기간</label>
+        <select id="set-trash-days" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
+          <option value="7">7일</option>
+          <option value="30">30일</option>
+          <option value="90">90일</option>
+          <option value="365">1년</option>
+        </select>
+        <div style="color: var(--muted); font-size: 11px; margin-top: 6px">지운 항목은 이 기간 동안 휴지통에 남아 복원할 수 있고, 지나면 잠금 해제 때 영구 삭제됩니다.</div>
+
+        <label style="margin-top: 16px">업데이트</label>
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <input type="checkbox" id="set-update-auto" style="width: auto" />
+            <label for="set-update-auto" style="margin: 0; color: var(--fg); font-size: 12px">새 버전을 자동으로 확인 (시작 후 · 하루 한 번)</label>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="color: var(--muted); font-size: 11px; flex: 1">현재 <span id="set-version">-</span> · <span id="set-update-state">확인 전</span></span>
+            <button class="btn-tiny" id="set-update-check">지금 확인</button>
+          </div>
+          <div style="color: var(--muted); font-size: 11px">확인할 때 GitHub(github.com)에 접속합니다 — BoxPassword 가 외부와 통신하는 유일한 경우입니다. Vault 내용은 보내지 않습니다.</div>
         </div>
 
         <div class="msg" id="set-msg"></div>

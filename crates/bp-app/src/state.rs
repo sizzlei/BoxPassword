@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use bp_storage::{StorageResult, Vault};
+use bp_storage::Vault;
 
 pub struct AppState {
     pub vault: Vault,
@@ -21,6 +21,11 @@ pub struct AppState {
     pub lock_policy: LockPolicy,
     /// 마지막 사용자 활동 시각(벽시계). 슬립 시간도 비활동으로 계산되도록 `SystemTime` 을 씁니다.
     pub last_activity: SystemTime,
+    /// Vault 파일 경로(열기에 실패해도 알 수 있도록 따로 둠).
+    pub vault_path: PathBuf,
+    /// Vault 를 열지 못한 이유(더 새 스키마 · 파일 손상 등). 있으면 UI 는 오류 화면만 보여 주고,
+    /// 새 Vault 초기화 · 복구 등 파일을 바꾸는 동작을 막습니다.
+    pub open_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
@@ -45,13 +50,44 @@ impl AppState {
         self.vault.is_unlocked() && !self.ui_locked
     }
 
-    pub fn open<P: AsRef<Path>>(path: P) -> StorageResult<Self> {
-        Ok(Self {
-            vault: Vault::open(path)?,
+    /// Vault 파일을 엽니다. 실패해도 앱은 떠서 오류를 보여 줄 수 있도록, 인메모리 Vault 로
+    /// 대신하고 `open_error` 에 이유를 남깁니다.
+    pub fn open<P: AsRef<Path>>(path: P) -> Self {
+        let vault_path = path.as_ref().to_path_buf();
+        let (vault, open_error) = match Vault::open(&vault_path) {
+            Ok(v) => (v, None),
+            Err(e) => {
+                tracing::error!(error = %e, ?vault_path, "vault open failed");
+                (
+                    Vault::open_in_memory().expect("in-memory vault"),
+                    Some(e.to_string()),
+                )
+            }
+        };
+        Self {
+            vault,
             ui_locked: false,
             lock_policy: LockPolicy::default(),
             last_activity: SystemTime::now(),
-        })
+            vault_path,
+            open_error,
+        }
+    }
+
+    /// 파일을 바꾸는 동작 전에 확인합니다.
+    pub fn ensure_openable(&self) -> Result<(), String> {
+        match &self.open_error {
+            Some(e) => Err(format!("Vault 를 열 수 없는 상태입니다: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// 자동 백업 기본 폴더: Vault 파일 옆 `backups/`.
+    pub fn default_backup_dir(&self) -> PathBuf {
+        self.vault_path
+            .parent()
+            .map(|p| p.join("backups"))
+            .unwrap_or_else(|| PathBuf::from("backups"))
     }
 }
 

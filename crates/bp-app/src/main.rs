@@ -8,6 +8,7 @@
 mod clipboard;
 mod commands;
 mod keychain;
+mod maintenance;
 mod state;
 
 use std::sync::Mutex;
@@ -387,7 +388,7 @@ fn main() {
     let vault_path = state::default_vault_path();
     tracing::info!(?vault_path, "starting BoxPassword");
 
-    let state = AppState::open(vault_path).expect("vault open failed");
+    let state = AppState::open(vault_path);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -453,6 +454,8 @@ fn main() {
             refresh_tray(app.handle());
 
             spawn_lock_watcher(app.handle().clone());
+            maintenance::spawn(app.handle().clone());
+            maintenance::kick(app.handle());
 
             Ok(())
         })
@@ -500,6 +503,16 @@ fn main() {
             commands::set_lock_policy,
             commands::note_activity,
             commands::open_url,
+            commands::update_entry_meta,
+            commands::list_trash,
+            commands::restore_entry,
+            commands::purge_entry,
+            commands::empty_trash,
+            commands::get_settings,
+            commands::set_settings,
+            commands::pick_backup_dir,
+            commands::backup_now,
+            commands::open_backup_dir,
             hide_quick_window,
         ])
         .run(tauri::generate_context!())

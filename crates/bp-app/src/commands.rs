@@ -42,24 +42,31 @@ pub struct AppVaultStatus {
     pub vault_unlocked: bool,
     pub ui_locked: bool,
     pub path: String,
+    /// Vault 를 열지 못한 이유(있으면 UI 는 오류 화면).
+    pub error: Option<String>,
 }
 
-fn make_app_status(inner: VaultStatus, ui_locked: bool) -> AppVaultStatus {
+fn app_status(g: &AppState) -> Result<AppVaultStatus, String> {
+    let inner: VaultStatus = g.vault.status().map_err(err)?;
     let vault_unlocked = inner.unlocked;
-    AppVaultStatus {
+    Ok(AppVaultStatus {
         initialized: inner.initialized,
-        unlocked: vault_unlocked && !ui_locked,
+        unlocked: vault_unlocked && !g.ui_locked,
         vault_unlocked,
-        ui_locked,
-        path: inner.path,
-    }
+        ui_locked: g.ui_locked,
+        path: if g.open_error.is_some() {
+            g.vault_path.to_string_lossy().into_owned()
+        } else {
+            inner.path
+        },
+        error: g.open_error.clone(),
+    })
 }
 
 #[tauri::command]
 pub fn vault_status(state: State<'_, Mutex<AppState>>) -> Result<AppVaultStatus, String> {
     let guard = lock(&state);
-    let inner = guard.vault.status().map_err(err)?;
-    Ok(make_app_status(inner, guard.ui_locked))
+    app_status(&guard)
 }
 
 #[tauri::command]
@@ -70,11 +77,11 @@ pub fn initialize_vault(
 ) -> Result<AppVaultStatus, String> {
     let result = {
         let mut guard = lock(&state);
+        guard.ensure_openable()?;
         guard.vault.initialize(&password).map_err(err)?;
         guard.ui_locked = false;
         guard.last_activity = std::time::SystemTime::now();
-        let inner = guard.vault.status().map_err(err)?;
-        Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
+        app_status(&guard)
     };
     password.zeroize();
     if result.is_ok() {
@@ -96,12 +103,12 @@ pub fn unlock_vault(
         guard.vault.unlock(&password).map_err(err)?;
         guard.ui_locked = false;
         guard.last_activity = std::time::SystemTime::now();
-        let inner = guard.vault.status().map_err(err)?;
-        Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
+        app_status(&guard)
     };
     password.zeroize();
     if result.is_ok() {
         crate::refresh_tray(&app);
+        crate::maintenance::kick(&app);
     }
     result
 }
@@ -113,8 +120,7 @@ pub fn lock_vault(
 ) -> Result<AppVaultStatus, String> {
     crate::perform_lock(&app, crate::LockReason::Manual);
     let guard = lock(&state);
-    let inner = guard.vault.status().map_err(err)?;
-    Ok(make_app_status(inner, guard.ui_locked))
+    app_status(&guard)
 }
 
 /// UI 설정의 자동 잠금 정책을 백엔드에 알려 줍니다(앱 시작 · 설정 변경 때).
@@ -283,7 +289,10 @@ pub fn estimate_strength(password: String) -> StrengthSummary {
 #[derive(Debug, Serialize)]
 pub struct ImportCsvResult {
     pub imported: u32,
+    /// 파싱 단계에서 건너뛴 행(제목 · 비밀번호 없음, CSV 오류).
     pub skipped: u32,
+    /// 같은 제목 · 사용자명 · URL 이 이미 있어 건너뛴 행.
+    pub duplicates: u32,
     pub created_groups: u32,
     pub errors: Vec<String>,
 }
@@ -297,20 +306,42 @@ pub struct ImportCsvResult {
 /// - 메모: notes / note
 /// - 그룹: folder / group / category
 /// - TOTP: totp / login_totp / otp
+///
+/// 모든 행을 먼저 파싱한 뒤 한 트랜잭션으로 넣습니다. 저장 중 하나라도 실패하면 아무것도
+/// 들어가지 않습니다. 원문 CSV 와 비밀번호는 끝나면 메모리에서 지웁니다.
 #[tauri::command]
 pub fn import_csv(
     app: AppHandle,
-    csv_text: String,
+    mut csv_text: String,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ImportCsvResult, String> {
-    use bp_core::NewEntry;
+    let parsed = parse_csv_rows(&csv_text);
+    csv_text.zeroize();
+    let (rows, skipped, errors) = parsed?;
+
+    let report = lock(&state).vault.import_rows(&rows).map_err(err)?;
+    drop(rows); // ImportRow 는 drop 시 zeroize
+
+    crate::refresh_tray(&app);
+    Ok(ImportCsvResult {
+        imported: report.imported,
+        skipped,
+        duplicates: report.duplicates,
+        created_groups: report.created_groups,
+        errors,
+    })
+}
+
+type ParsedCsv = (Vec<bp_storage::ImportRow>, u32, Vec<String>);
+
+fn parse_csv_rows(csv_text: &str) -> Result<ParsedCsv, String> {
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(true)
         .from_reader(csv_text.as_bytes());
 
     let headers = rdr.headers().map_err(|e| e.to_string())?.clone();
-    let mut idx: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut idx: HashMap<&str, usize> = HashMap::new();
     let aliases: &[(&str, &[&str])] = &[
         ("title", &["name", "title", "item name", "entry"]),
         (
@@ -327,7 +358,7 @@ pub fn import_csv(
         let lower = h.trim().to_ascii_lowercase();
         for (canonical, opts) in aliases {
             if opts.iter().any(|o| **o == lower) {
-                idx.insert(canonical, i);
+                idx.entry(canonical).or_insert(i);
                 break;
             }
         }
@@ -336,133 +367,55 @@ pub fn import_csv(
         return Err("CSV에 'name(title)'과 'password' 열이 필요합니다".into());
     }
 
-    let mut imported = 0u32;
+    let mut rows = Vec::new();
     let mut skipped = 0u32;
-    let mut created_groups = 0u32;
-    let mut errors: Vec<String> = Vec::new();
-
-    // 그룹 이름 → id 매핑(기존 + 새로 생성)
-    let mut groups: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    {
-        let guard = lock(&state);
-        if let Ok(gs) = guard.vault.list_groups() {
-            for g in gs {
-                groups.insert(g.name, g.id);
-            }
-        }
-    }
-
+    let mut errors = Vec::new();
     for (row_no, rec) in rdr.records().enumerate() {
-        let row = match rec {
+        let line = row_no + 2;
+        let rec = match rec {
             Ok(r) => r,
             Err(e) => {
                 skipped += 1;
-                errors.push(format!("행 {}: {}", row_no + 2, e));
+                errors.push(format!("행 {line}: {e}"));
                 continue;
             }
         };
         let get = |key: &str| -> Option<String> {
             idx.get(key)
-                .and_then(|i| row.get(*i))
+                .and_then(|i| rec.get(*i))
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         };
         let Some(title) = get("title") else {
             skipped += 1;
-            errors.push(format!("행 {}: title 없음", row_no + 2));
+            errors.push(format!("행 {line}: 제목 없음"));
             continue;
         };
         let Some(password) = get("password") else {
             skipped += 1;
-            errors.push(format!("행 {}: password 없음 ({})", row_no + 2, title));
+            errors.push(format!("행 {line}: 비밀번호 없음 ({title})"));
             continue;
         };
-        let username = get("username");
-        let url = get("url");
-        let notes = get("notes");
-        let group_name = get("group");
-        let totp_input = get("totp");
-
-        let new_entry = NewEntry {
-            title: title.clone(),
-            username,
-            url,
-            secret: password,
-        };
-        // 항목 생성
-        let id_result = {
-            let guard = lock(&state);
-            guard.vault.create_entry(&new_entry).map_err(err)
-        };
-        let id = match id_result {
-            Ok(i) => i,
-            Err(e) => {
-                skipped += 1;
-                errors.push(format!("행 {}: {}", row_no + 2, e));
-                continue;
-            }
-        };
-
-        // 메모
-        if let Some(n) = notes {
-            let guard = lock(&state);
-            let _ = guard.vault.set_notes(&id, &n);
-        }
-        // 그룹 (기존 매핑 or 새로 생성)
-        if let Some(gname) = group_name {
-            let gid = match groups.get(&gname) {
-                Some(g) => *g,
-                None => {
-                    let guard = lock(&state);
-                    match guard.vault.create_group(&gname, None) {
-                        Ok(gid) => {
-                            created_groups += 1;
-                            groups.insert(gname.clone(), gid);
-                            gid
-                        }
-                        Err(_) => {
-                            // 동시성 또는 기존이 있는 경우 list 재조회
-                            if let Ok(gs) = guard.vault.list_groups() {
-                                gs.iter()
-                                    .find(|g| g.name == gname)
-                                    .map(|g| g.id)
-                                    .unwrap_or(-1)
-                            } else {
-                                -1
-                            }
-                        }
-                    }
+        let mut row = bp_storage::ImportRow::new(title, password);
+        row.username = get("username");
+        row.url = get("url");
+        row.notes = get("notes");
+        row.group = get("group");
+        if let Some(mut t) = get("totp") {
+            match bp_crypto::totp::parse(&t) {
+                Ok(parsed) => {
+                    row.totp_algorithm = Some(parsed.config.algorithm.as_str().to_string());
+                    row.totp_period = Some(parsed.config.period as u32);
+                    row.totp_digits = Some(parsed.config.digits);
+                    row.totp_seed = Some(parsed.seed);
                 }
-            };
-            if gid > 0 {
-                let guard = lock(&state);
-                let _ = guard.vault.assign_entry_group(&id, Some(gid));
+                Err(_) => errors.push(format!("행 {line}: TOTP 형식을 읽지 못해 TOTP 없이 가져옴")),
             }
+            t.zeroize();
         }
-        // TOTP
-        if let Some(t) = totp_input {
-            if let Ok(parsed) = bp_crypto::totp::parse(&t) {
-                let guard = lock(&state);
-                let _ = guard.vault.set_totp_full(
-                    &id,
-                    &parsed.seed,
-                    Some(parsed.config.algorithm.as_str()),
-                    Some(parsed.config.period as u32),
-                    Some(parsed.config.digits),
-                );
-            }
-        }
-
-        imported += 1;
+        rows.push(row);
     }
-
-    crate::refresh_tray(&app);
-    Ok(ImportCsvResult {
-        imported,
-        skipped,
-        created_groups,
-        errors,
-    })
+    Ok((rows, skipped, errors))
 }
 
 #[derive(Debug, Serialize)]
@@ -543,7 +496,7 @@ pub async fn import_vault(
 
     // 3) 현재 Vault 닫고 파일 교체
     let mut guard = state.lock().expect("AppState mutex poisoned");
-    let vault_path = guard.vault.path().to_path_buf();
+    let vault_path = guard.vault_path.clone();
 
     // 현재 Vault drop 을 위해 인메모리 더미로 잠시 교체
     let dummy = Vault::open_in_memory().map_err(err)?;
@@ -574,6 +527,7 @@ pub async fn import_vault(
     // 4) 새 Vault 열기 (잠금 상태)
     guard.vault = Vault::open(&vault_path).map_err(err)?;
     guard.ui_locked = false;
+    guard.open_error = None;
 
     // 5) 키체인에 저장된 키가 복구한 vault 의 키와 다르면 지운다(다음 기동 때 엉뚱한 키로
     //    자동 해제를 시도하지 않도록). 같은 vault 의 백업이면 키가 맞으므로 그대로 둔다.
@@ -1027,5 +981,152 @@ pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     }
     app.opener()
         .open_url(trimmed, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================ 휴지통 · 항목 수정
+
+#[tauri::command]
+pub fn update_entry_meta(
+    app: AppHandle,
+    entry_id: String,
+    title: String,
+    username: Option<String>,
+    url: Option<String>,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<(), String> {
+    let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
+    lock(&state)
+        .vault
+        .update_entry_meta(&id, &title, username.as_deref(), url.as_deref())
+        .map_err(err)?;
+    crate::refresh_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_trash(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Vec<bp_storage::TrashedEntry>, String> {
+    lock(&state).vault.list_trash().map_err(err)
+}
+
+#[tauri::command]
+pub fn restore_entry(
+    app: AppHandle,
+    entry_id: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<(), String> {
+    let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
+    lock(&state).vault.restore_entry(&id).map_err(err)?;
+    crate::refresh_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn purge_entry(entry_id: String, state: State<'_, Mutex<AppState>>) -> Result<(), String> {
+    let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
+    lock(&state).vault.purge_entry(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn empty_trash(state: State<'_, Mutex<AppState>>) -> Result<u32, String> {
+    lock(&state).vault.empty_trash().map_err(err)
+}
+
+// ============================================================ 앱 설정 · 자동 백업
+
+/// UI 에 넘기는 설정. 자동 백업 폴더는 실제로 쓰일 경로(기본값 포함)를 함께 줍니다.
+#[derive(Debug, Serialize)]
+pub struct SettingsView {
+    #[serde(flatten)]
+    pub settings: bp_storage::AppSettings,
+    pub backup_dir_effective: String,
+    pub backup_dir_default: String,
+}
+
+fn settings_view(g: &AppState) -> Result<SettingsView, String> {
+    let settings = g.vault.get_settings().map_err(err)?;
+    let default = g.default_backup_dir();
+    let effective = settings
+        .backup_dir
+        .as_ref()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| default.clone());
+    Ok(SettingsView {
+        settings,
+        backup_dir_effective: effective.to_string_lossy().into_owned(),
+        backup_dir_default: default.to_string_lossy().into_owned(),
+    })
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, Mutex<AppState>>) -> Result<SettingsView, String> {
+    let guard = lock(&state);
+    guard.ensure_openable()?;
+    settings_view(&guard)
+}
+
+/// 설정 저장. 마지막 백업 시각처럼 앱이 관리하는 값은 저장된 값을 유지합니다.
+#[tauri::command]
+pub fn set_settings(
+    settings: bp_storage::AppSettings,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<SettingsView, String> {
+    let guard = lock(&state);
+    guard.ensure_openable()?;
+    let current = guard.vault.get_settings().map_err(err)?;
+    let mut next = settings;
+    next.backup_last_at = current.backup_last_at;
+    if let Some(dir) = next.backup_dir.as_deref() {
+        let p = std::path::Path::new(dir.trim());
+        if !p.as_os_str().is_empty() && !p.is_absolute() {
+            return Err("백업 폴더는 절대 경로여야 합니다".into());
+        }
+    }
+    guard.vault.put_settings(&next).map_err(err)?;
+    settings_view(&guard)
+}
+
+/// 자동 백업 폴더를 고르는 다이얼로그. 취소하면 None.
+#[tauri::command]
+pub async fn pick_backup_dir(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    match picked {
+        None => Ok(None),
+        Some(p) => Ok(Some(
+            p.into_path()
+                .map_err(|e| format!("path: {e}"))?
+                .to_string_lossy()
+                .into_owned(),
+        )),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct AutoBackupResult {
+    pub path: String,
+}
+
+/// 지금 자동 백업 한 번 만들기(설정 화면 버튼). 잠금 해제 상태여야 합니다.
+#[tauri::command]
+pub fn backup_now(app: AppHandle) -> Result<AutoBackupResult, String> {
+    let path = crate::maintenance::run_auto_backup(&app, None, true)?;
+    Ok(AutoBackupResult {
+        path: path.to_string_lossy().into_owned(),
+    })
+}
+
+/// 자동 백업 폴더를 OS 파일 관리자로 엽니다.
+#[tauri::command]
+pub fn open_backup_dir(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = {
+        let guard = lock(&state);
+        std::path::PathBuf::from(settings_view(&guard)?.backup_dir_effective)
+    };
+    bp_storage::fsperm::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }

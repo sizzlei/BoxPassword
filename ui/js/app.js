@@ -18,7 +18,7 @@ function toast(text, kind) {
 }
 
 function showView(id) {
-  ["view-setup", "view-locked", "view-unlocked"].forEach((v) => $(v).classList.toggle("hidden", v !== id));
+  ["view-setup", "view-locked", "view-unlocked", "view-error"].forEach((v) => $(v).classList.toggle("hidden", v !== id));
 }
 
 // ============================================================ state
@@ -28,7 +28,7 @@ let selectedId = null;
 let searchQuery = "";
 let filter = "all";        // 'all' | 'favorites' | 'recent' | 'group:<id>'
 let sortMode = "title";    // 'title' | 'updated' | 'favorite'
-let viewMode = "entry";    // 'entry' | 'health'
+let viewMode = "entry";    // 'entry' | 'health' | 'trash'
 let revealed = false;       // current detail's reveal state
 let revealedValue = null;
 
@@ -49,6 +49,13 @@ async function refreshStatus() {
     sp.className = "status " + (status.unlocked ? "unlocked" : "locked");
     $("vault-status-text").textContent = !status.initialized
       ? "미초기화" : status.unlocked ? "잠금 해제" : "잠김";
+    if (status.error) {
+      $("error-text").textContent = status.error;
+      $("error-path").textContent = status.path;
+      showView("view-error");
+      rotationCheckSession = null;
+      return;
+    }
     if (!status.initialized) { showView("view-setup"); rotationCheckSession = null; }
     else if (!status.unlocked) { showView("view-locked"); rotationCheckSession = null; }
     else {
@@ -147,11 +154,15 @@ function visibleEntries() {
 function setViewMode(mode) {
   viewMode = mode;
   const isHealth = mode === "health";
-  $("detail-empty").classList.toggle("hidden", isHealth || !!selectedId);
-  $("detail-content").classList.toggle("hidden", isHealth || !selectedId);
+  const isTrash = mode === "trash";
+  const panel = isHealth || isTrash;
+  $("detail-empty").classList.toggle("hidden", panel || !!selectedId);
+  $("detail-content").classList.toggle("hidden", panel || !selectedId);
   $("health-content").classList.toggle("hidden", !isHealth);
+  $("trash-content").classList.toggle("hidden", !isTrash);
   document.querySelectorAll(".nav li").forEach((n) => n.classList.remove("active"));
   if (isHealth) $("health-btn")?.classList.add("active");
+  else if (isTrash) $("trash-btn")?.classList.add("active");
   else {
     const filterLi = document.querySelector(`.nav li[data-filter="${filter}"]`);
     if (filterLi) filterLi.classList.add("active");
@@ -381,10 +392,11 @@ async function renderDetail(entry) {
         <button class="btn-ghost" data-act="toggle-favorite" title="${entry.favorite ? '즐겨찾기 해제' : '즐겨찾기'}" style="${entry.favorite ? 'color: var(--warn); border-color: var(--warn)' : ''}">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="${entry.favorite ? 'currentColor' : 'none'}" stroke="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         </button>
+        <button class="btn-ghost" data-act="edit-meta" title="제목 · 사용자명 · URL 수정">정보 수정</button>
         <button class="btn-ghost" data-act="change-password" title="패스워드 변경">${ICON_EDIT}<span style="margin-left:6px">변경</span></button>
         <button class="btn-ghost" data-act="delete-entry" title="항목 삭제" style="color: var(--danger); border-color: var(--line)">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          <span style="margin-left:6px">삭제</span>
+          <span style="margin-left:6px">휴지통</span>
         </button>
       </div>
     </div>
@@ -526,19 +538,45 @@ async function renderDetail(entry) {
           toast(`OTP 복사됨 — ${r.remaining_seconds}초 남음`, "ok");
         }
       } catch (err) { toast(String(err), "err"); }
+    } else if (act === "edit-meta") {
+      const ok = await showDialog({
+        title: "정보 수정",
+        bodyHtml: `<label style="display:block;font-size:12px;color:var(--muted);margin:0 0 6px">제목 *</label>
+                   <input id="em-title" style="width:100%" value="${escapeHtml(entry.title)}" />
+                   <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 6px">사용자명</label>
+                   <input id="em-username" style="width:100%" value="${escapeHtml(username)}" />
+                   <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 6px">URL</label>
+                   <input id="em-url" style="width:100%" value="${escapeHtml(url)}" placeholder="https://" />
+                   <p style="margin: 10px 0 0; color: var(--muted); font-size: 11px">비밀번호는 「변경」에서 바꿉니다(이전 값이 버전으로 남음).</p>`,
+        primaryLabel: "저장",
+        secondaryLabel: "취소",
+      });
+      if (!ok) return;
+      const title = $("em-title").value.trim();
+      if (!title) { toast("제목을 입력하세요", "err"); return; }
+      try {
+        await invoke("update_entry_meta", {
+          entryId: entry.id,
+          title,
+          username: $("em-username").value.trim() || null,
+          url: $("em-url").value.trim() || null,
+        });
+        toast("저장했습니다", "ok");
+        await refreshList();
+      } catch (err) { toast(String(err), "err"); }
     } else if (act === "delete-entry") {
       const ok = await showDialog({
-        title: "항목 삭제",
-        bodyHtml: `<p style="margin: 0"><b>${escapeHtml(entry.title)}</b> 을(를) 삭제합니다.</p>
-                   <p style="margin: 8px 0 0; color: var(--muted); font-size: 12px">버전 이력을 포함해 영구 삭제되며 되돌릴 수 없습니다. 백업이 있다면 거기서 복구할 수 있습니다.</p>`,
-        primaryLabel: "삭제",
+        title: "휴지통으로 이동",
+        bodyHtml: `<p style="margin: 0"><b>${escapeHtml(entry.title)}</b> 을(를) 휴지통으로 옮깁니다.</p>
+                   <p style="margin: 8px 0 0; color: var(--muted); font-size: 12px">휴지통에서 복원할 수 있고, 보관 기간(설정)이 지나면 버전 이력과 함께 영구 삭제됩니다.</p>`,
+        primaryLabel: "휴지통으로",
         secondaryLabel: "취소",
         primaryClass: "btn-primary",
       });
       if (!ok) return;
       try {
         await invoke("delete_entry", { entryId: entry.id });
-        toast(`"${entry.title}" 삭제됨`, "ok");
+        toast(`"${entry.title}" 휴지통으로 옮김`, "ok");
         selectedId = null;
         await refreshList();
       } catch (err) { toast(String(err), "err"); }
@@ -883,7 +921,7 @@ function openBackupModal(mode) {
     $("bk-go").textContent = "내보내기";
   } else {
     $("bk-title").textContent = "백업에서 복구";
-    $("bk-desc").innerHTML = `선택한 <code>.bpvault</code> 파일의 마스터 비밀번호를 입력하세요. 현재 Vault 파일은 자동으로 <code>.bak</code> 으로 보존됩니다.`;
+    $("bk-desc").innerHTML = `선택한 <code>.bpvault</code> 파일의 비밀번호를 입력하세요. 자동 백업 · 업데이트 전 백업은 <b>그 백업을 만든 시점의 마스터 비밀번호</b>입니다. 현재 Vault 파일은 자동으로 <code>.bak</code> 으로 보존됩니다.`;
     $("bk-go").textContent = "복구";
   }
   bkModal.classList.add("show");
@@ -918,7 +956,8 @@ $("csv-go").addEventListener("click", async () => {
     csvModal.classList.remove("show");
     const groupNote = r.created_groups ? ` · 새 그룹 ${r.created_groups}` : "";
     let body = `${r.imported}개 추가${groupNote}` +
-               (r.skipped ? ` · 건너뜀 ${r.skipped}` : "");
+               (r.duplicates ? ` · 중복 ${r.duplicates} 건너뜀` : "") +
+               (r.skipped ? ` · 오류로 건너뜀 ${r.skipped}` : "");
     if (r.errors && r.errors.length) {
       console.warn("CSV import errors:", r.errors);
       body += ` (오류 ${r.errors.length}건은 콘솔 참고)`;
@@ -927,6 +966,149 @@ $("csv-go").addEventListener("click", async () => {
     notify("BoxPassword", body);
     await refreshList();
   } catch (e) { setMsgErr(m, String(e)); }
+});
+
+// ============================================================ 휴지통
+async function openTrash() {
+  setViewMode("trash");
+  const box = $("trash-content");
+  box.innerHTML = `<div class="health-empty">불러오는 중…</div>`;
+  let items = [];
+  try { items = await invoke("list_trash"); }
+  catch (e) {
+    box.innerHTML = `<div class="health-empty" style="color: var(--danger)">${escapeHtml(String(e))}</div>`;
+    return;
+  }
+  $("count-trash").textContent = items.length ? items.length : "";
+  const rows = items.map((t) => `
+    <div class="health-row" style="cursor: default">
+      <span>${escapeHtml(t.title)}</span>
+      <span class="meta">${escapeHtml(t.username || t.url || "")} · ${escapeHtml(new Date(t.deleted_at).toLocaleString("ko-KR"))}</span>
+      <button class="btn-tiny" data-trash-restore="${escapeHtml(t.id)}">복원</button>
+      <button class="btn-tiny" data-trash-purge="${escapeHtml(t.id)}" style="color: var(--danger)">영구 삭제</button>
+    </div>`).join("");
+  box.innerHTML = `
+    <div class="health-section">
+      <h3>휴지통 <span class="chip">${items.length}</span>
+        ${items.length ? `<button class="btn-tiny" id="trash-empty" style="margin-left:auto; color: var(--danger)">비우기</button>` : ""}
+      </h3>
+      ${items.length ? rows : `<div class="health-empty">휴지통이 비어 있습니다.</div>`}
+      <div class="health-empty">보관 기간이 지난 항목은 잠금 해제 때 자동으로 영구 삭제됩니다(설정에서 변경).</div>
+    </div>`;
+  box.onclick = async (ev) => {
+    const r = ev.target.closest("[data-trash-restore]");
+    const p = ev.target.closest("[data-trash-purge]");
+    const all = ev.target.closest("#trash-empty");
+    try {
+      if (r) {
+        await invoke("restore_entry", { entryId: r.dataset.trashRestore });
+        toast("복원했습니다", "ok");
+        await refreshList();
+        await openTrash();
+      } else if (p) {
+        const ok = await showDialog({
+          title: "영구 삭제",
+          bodyText: "버전 이력을 포함해 영구 삭제합니다. 되돌릴 수 없습니다.",
+          primaryLabel: "영구 삭제", secondaryLabel: "취소",
+        });
+        if (!ok) return;
+        await invoke("purge_entry", { entryId: p.dataset.trashPurge });
+        toast("영구 삭제했습니다", "ok");
+        await openTrash();
+      } else if (all) {
+        const ok = await showDialog({
+          title: "휴지통 비우기",
+          bodyText: `휴지통의 ${items.length}개 항목을 버전 이력과 함께 영구 삭제합니다. 되돌릴 수 없습니다.`,
+          primaryLabel: "비우기", secondaryLabel: "취소",
+        });
+        if (!ok) return;
+        const n = await invoke("empty_trash");
+        toast(`${n}개 영구 삭제`, "ok");
+        await openTrash();
+      }
+    } catch (e) { toast(String(e), "err"); }
+  };
+}
+$("trash-btn").addEventListener("click", openTrash);
+$("error-restore").addEventListener("click", () => openBackupModal("import"));
+
+// ============================================================ 앱 설정(백엔드 저장) — 자동 백업 · 휴지통 · 업데이트
+let appSettings = null;
+function fmtTime(iso) {
+  if (!iso) return "없음";
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleString("ko-KR") : "없음";
+}
+function selectValue(sel, value) {
+  if (![...sel.options].some((o) => o.value === String(value))) {
+    const o = document.createElement("option");
+    o.value = String(value); o.textContent = String(value);
+    sel.appendChild(o);
+  }
+  sel.value = String(value);
+}
+function renderAppSettings(v) {
+  appSettings = v;
+  $("set-backup-auto").checked = !!v.backup_auto;
+  selectValue($("set-backup-interval"), v.backup_interval_days);
+  selectValue($("set-backup-keep"), v.backup_keep);
+  selectValue($("set-trash-days"), v.trash_retention_days);
+  $("set-backup-dir").textContent = v.backup_dir_effective;
+  $("set-backup-last").textContent = fmtTime(v.backup_last_at);
+  $("set-update-auto").checked = !!v.update_auto_check;
+}
+async function loadAppSettings() {
+  try { renderAppSettings(await invoke("get_settings")); }
+  catch (e) { console.error("[BoxPassword] get_settings failed:", e); }
+}
+async function saveAppSettings(patch, okText) {
+  if (!appSettings) return;
+  const next = {
+    update_auto_check: appSettings.update_auto_check,
+    update_skip_version: appSettings.update_skip_version ?? null,
+    backup_auto: appSettings.backup_auto,
+    backup_dir: appSettings.backup_dir ?? null,
+    backup_interval_days: appSettings.backup_interval_days,
+    backup_keep: appSettings.backup_keep,
+    backup_last_at: appSettings.backup_last_at ?? null,
+    trash_retention_days: appSettings.trash_retention_days,
+    ...patch,
+  };
+  const m = $("set-msg");
+  try {
+    renderAppSettings(await invoke("set_settings", { settings: next }));
+    if (okText) { m.textContent = okText; m.className = "msg ok"; }
+  } catch (e) { m.textContent = String(e); m.className = "msg err"; }
+}
+$("set-backup-auto").addEventListener("change", (e) =>
+  saveAppSettings({ backup_auto: e.target.checked }, e.target.checked ? "자동 백업: 켬" : "자동 백업: 끔"));
+$("set-backup-interval").addEventListener("change", (e) =>
+  saveAppSettings({ backup_interval_days: parseInt(e.target.value, 10) }, "자동 백업 주기를 바꿨습니다"));
+$("set-backup-keep").addEventListener("change", (e) =>
+  saveAppSettings({ backup_keep: parseInt(e.target.value, 10) }, "보관 개수를 바꿨습니다(다음 백업 때 정리)"));
+$("set-trash-days").addEventListener("change", (e) =>
+  saveAppSettings({ trash_retention_days: parseInt(e.target.value, 10) }, "휴지통 보관 기간을 바꿨습니다"));
+$("set-update-auto").addEventListener("change", (e) =>
+  saveAppSettings({ update_auto_check: e.target.checked }, e.target.checked ? "업데이트 자동 확인: 켬" : "업데이트 자동 확인: 끔"));
+$("set-backup-pick").addEventListener("click", async () => {
+  try {
+    const dir = await invoke("pick_backup_dir");
+    if (dir) await saveAppSettings({ backup_dir: dir }, "백업 폴더를 바꿨습니다");
+  } catch (e) { toast(String(e), "err"); }
+});
+$("set-backup-reset").addEventListener("click", () =>
+  saveAppSettings({ backup_dir: null }, "기본 백업 폴더로 되돌렸습니다"));
+$("set-backup-open").addEventListener("click", async () => {
+  try { await invoke("open_backup_dir"); } catch (e) { toast(String(e), "err"); }
+});
+$("set-backup-now").addEventListener("click", async () => {
+  const m = $("set-msg");
+  m.textContent = "백업 중…"; m.className = "msg";
+  try {
+    const r = await invoke("backup_now");
+    m.textContent = `백업했습니다: ${r.path}`; m.className = "msg ok";
+    await loadAppSettings();
+  } catch (e) { m.textContent = String(e); m.className = "msg err"; }
 });
 
 // ============================================================ 자동 잠금
@@ -1033,6 +1215,7 @@ async function openSettings() {
   $("set-notify").checked = prefs.notifications;
   $("set-clipboard").value = String(prefs.clipboardMs);
   $("set-msg").textContent = ""; $("set-msg").className = "msg";
+  loadAppSettings();
   // Keychain 토글의 실제 상태는 OS keychain 항목 유무로 판단.
   // keychain_status 는 사유까지 함께 돌려주므로 콘솔에 찍어 디버깅에 사용.
   try {
@@ -1673,6 +1856,10 @@ if (window.__TAURI__?.event?.listen) {
   listen("bp:clipboard-cleared", () => {
     stopClipboardPill();
     toast("클립보드를 비웠습니다", "ok");
+  }).catch(() => {});
+  listen("bp:backup-done", (event) => {
+    const { automatic } = event.payload || {};
+    if (automatic) toast("자동 백업을 만들었습니다", "ok");
   }).catch(() => {});
   listen("bp:auto-locked", async (event) => {
     const { reason, seconds } = event.payload || {};
