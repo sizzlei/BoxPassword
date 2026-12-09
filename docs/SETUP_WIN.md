@@ -93,8 +93,10 @@ cargo tauri dev
 
 산출물:
 
-- `target\release\bundle\msi\BoxPassword_<ver>_x64_en-US.msi` — Windows Installer
 - `target\release\bundle\nsis\BoxPassword_<ver>_x64-setup.exe` — NSIS Installer
+
+v0.2.0 부터 Windows 배포 형식은 NSIS 하나입니다(MSI 는 만들지 않음). 예전 MSI 로 설치했다면
+제어판에서 제거한 뒤 `-setup.exe` 로 설치하세요 — Vault 파일(`%APPDATA%\BoxPassword\vault.db`)은 그대로 남습니다.
 
 설치 후 시작 메뉴에 BoxPassword 가 등록되고, 시스템 트레이 아이콘이 표시됩니다.
 

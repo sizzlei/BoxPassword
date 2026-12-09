@@ -2,8 +2,8 @@
 # 코드사인 없이도 동작합니다(설치 시 SmartScreen 한 번 우회 필요).
 #
 # 결과물:
-#   target\release\bundle\msi\BoxPassword_<ver>_x64_en-US.msi
 #   target\release\bundle\nsis\BoxPassword_<ver>_x64-setup.exe
+#   (v0.2.0 부터 Windows 배포는 NSIS 만. 로컬 빌드는 업데이트 서명 없이 만든다.)
 
 $ErrorActionPreference = "Stop"
 
@@ -48,7 +48,7 @@ Ok "빌드 완료"
 
 Section "4/4  산출물"
 $bundleDir = Join-Path $ROOT "target\release\bundle"
-foreach ($sub in @("msi", "nsis")) {
+foreach ($sub in @("nsis")) {
     $dir = Join-Path $bundleDir $sub
     if (Test-Path $dir) {
         Get-ChildItem $dir -File | ForEach-Object { Ok ".$sub : $($_.FullName)" }
