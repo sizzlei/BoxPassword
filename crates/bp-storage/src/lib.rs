@@ -6,7 +6,14 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod backup;
 pub mod fsperm;
+mod settings;
+mod trash;
+
+pub use backup::{prune_auto_backups, AUTO_BACKUP_PREFIX, BACKUP_EXT};
+pub use settings::AppSettings;
+pub use trash::{ImportReport, ImportRow, TrashedEntry};
 
 use bp_core::{EntryId, EntrySummary, EntryVersionSummary, GroupRow, NewEntry};
 
@@ -19,7 +26,11 @@ use thiserror::Error;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroize;
 
-const SCHEMA_VERSION: i32 = 1;
+/// 이 빌드가 아는 최신 스키마 버전. 파일의 `PRAGMA user_version` 과 비교한다.
+///
+/// - 1: v0.1.x (entries · entry_versions · groups · vault_meta, 멱등 ALTER 로 누적된 컬럼)
+/// - 2: v0.2.0 (app_settings, 휴지통 인덱스)
+pub const SCHEMA_VERSION: i32 = 2;
 const VAULT_KEY_AAD: &[u8] = b"box-password/vault_key/v1";
 const VAULT_KEY_CHECK_AAD: &[u8] = b"box-password/vault_key/check/v1";
 const VAULT_KEY_CHECK_PLAIN: &[u8] = b"BPVAULT-OK";
@@ -41,6 +52,12 @@ struct BackupHeader {
     kdf_params: KdfParams,
     /// base64-encoded salt.
     salt_b64: String,
+    /// 포맷 2: 본문을 봉인한 키 출처("vault"). 포맷 1 에는 없음(비밀번호 도출 키).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_source: Option<String>,
+    /// 포맷 2: vault_meta.vault_key_sealed(마스터 비밀번호로 봉인된 VaultKey).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vault_key_sealed_b64: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -65,6 +82,9 @@ pub enum StorageError {
     NotFound,
     #[error("data corrupted: {0}")]
     Corrupt(String),
+    /// 파일이 이 앱보다 새 버전에서 만들어졌다(다운그레이드 · 구버전으로 복구 시도).
+    #[error("이 Vault 는 더 새 버전의 BoxPassword 에서 만들어졌습니다(스키마 {found}, 이 앱은 {supported}까지 지원). 앱을 최신 버전으로 업데이트하세요.")]
+    NewerSchema { found: i32, supported: i32 },
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
@@ -99,6 +119,8 @@ impl Vault {
         fsperm::restrict_file(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // 지운 행 · 이전 버전 페이지를 0 으로 덮는다(봉인값이지만 파일에 흔적을 남기지 않음).
+        conn.pragma_update(None, "secure_delete", "ON")?;
         let v = Self {
             conn,
             path,
@@ -121,7 +143,80 @@ impl Vault {
         Ok(v)
     }
 
+    /// 파일의 스키마 버전(`PRAGMA user_version`).
+    pub fn schema_version(&self) -> StorageResult<i32> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+
+    /// 스키마 준비 — 버전 확인 후 필요한 마이그레이션을 순서대로 적용한다.
+    ///
+    /// 파일 버전이 [`SCHEMA_VERSION`] 보다 크면 열지 않는다(구버전 앱이 새 스키마를 망가뜨리지 않도록).
+    /// 각 단계는 트랜잭션 하나로 묶고 끝에서 `user_version` 을 올린다.
     fn bootstrap(&self) -> StorageResult<()> {
+        let found = self.schema_version()?;
+        if found > SCHEMA_VERSION {
+            return Err(StorageError::NewerSchema {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if found < 1 {
+            // v0.1.x 파일은 user_version 을 쓰지 않았다(0). 기존 멱등 부트스트랩을 그대로 돌린다.
+            self.in_tx(|| {
+                self.bootstrap_v1()?;
+                self.set_schema_version(1)
+            })?;
+        }
+        if found < 2 {
+            self.in_tx(|| {
+                self.conn.execute_batch(
+                    r#"
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        key        TEXT PRIMARY KEY,
+                        value      TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_entries_deleted ON entries(deleted_at);
+                    "#,
+                )?;
+                self.set_schema_version(2)
+            })?;
+        }
+        Ok(())
+    }
+
+    fn set_schema_version(&self, v: i32) -> StorageResult<()> {
+        self.conn.pragma_update(None, "user_version", v)?;
+        self.conn.execute(
+            "UPDATE vault_meta SET schema_version = ?1 WHERE id = 1",
+            params![v],
+        )?;
+        Ok(())
+    }
+
+    /// `BEGIN IMMEDIATE … COMMIT`, 실패하면 ROLLBACK.
+    pub(crate) fn in_tx<T>(&self, f: impl FnOnce() -> StorageResult<T>) -> StorageResult<T> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        match f() {
+            Ok(v) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    /// 여러 쓰기를 한 트랜잭션으로 묶는다(가져오기 등). 중간에 실패하면 모두 되돌린다.
+    pub fn transaction<T>(&self, f: impl FnOnce(&Self) -> StorageResult<T>) -> StorageResult<T> {
+        self.in_tx(|| f(self))
+    }
+
+    fn bootstrap_v1(&self) -> StorageResult<()> {
         self.conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS vault_meta (
@@ -278,7 +373,7 @@ impl Vault {
         self.conn.execute(
             r#"INSERT INTO vault_meta (id, schema_version, kdf_params, salt, vault_key_sealed, created_at)
                VALUES (1, ?1, ?2, ?3, ?4, ?5)"#,
-            params![SCHEMA_VERSION, kdf_params.to_json(), salt.as_slice(), sealed, now],
+            params![self.schema_version()?, kdf_params.to_json(), salt.as_slice(), sealed, now],
         )?;
 
         // 초기화하면 곧장 잠금 해제된 상태로 둡니다.
@@ -797,18 +892,6 @@ impl Vault {
         String::from_utf8(pt).map_err(|_| StorageError::Corrupt("secret utf-8".into()))
     }
 
-    /// 항목과 모든 버전 이력을 영구 삭제합니다. (entry_versions는 FK ON DELETE CASCADE)
-    pub fn delete_entry(&self, id: &EntryId) -> StorageResult<()> {
-        let _ = self.require_unlocked()?;
-        let n = self
-            .conn
-            .execute("DELETE FROM entries WHERE id = ?1", params![id.to_string()])?;
-        if n == 0 {
-            return Err(StorageError::NotFound);
-        }
-        Ok(())
-    }
-
     /// 항목의 모든 버전 메타데이터를 최신 순으로 반환합니다(봉인된 비밀은 포함하지 않음).
     pub fn list_versions(&self, id: &EntryId) -> StorageResult<Vec<EntryVersionSummary>> {
         let _ = self.require_unlocked()?;
@@ -856,19 +939,8 @@ impl Vault {
         if !self.is_initialized()? {
             return Err(StorageError::NotInitialized);
         }
-        // WAL 데이터를 본 파일에 합쳐 단일 파일로 직렬화될 수 있도록 체크포인트.
-        self.conn
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .ok();
-
-        // 디스크에 매핑된 Vault만 실제 파일 export를 지원합니다.
-        let sqlite_bytes = if self.path == std::path::Path::new(":memory:") {
-            return Err(StorageError::Schema(
-                "in-memory vault cannot be exported".into(),
-            ));
-        } else {
-            std::fs::read(&self.path)?
-        };
+        // VACUUM INTO 로 일관된 스냅숏을 만든다(WAL 에만 있는 변경까지 포함).
+        let sqlite_bytes = self.snapshot_bytes()?;
 
         let kdf_params = KdfParams::default();
         let mut salt = vec![0u8; SALT_LEN];
@@ -883,6 +955,8 @@ impl Vault {
                 .unwrap_or_default(),
             kdf_params: kdf_params.clone(),
             salt_b64: B64.encode(&salt),
+            key_source: None,
+            vault_key_sealed_b64: None,
         };
         let header_json =
             serde_json::to_vec(&header).map_err(|e| StorageError::Schema(e.to_string()))?;
@@ -917,11 +991,22 @@ impl Vault {
 
         let header: BackupHeader = serde_json::from_slice(header_bytes)
             .map_err(|e| StorageError::Schema(format!("invalid backup header json: {e}")))?;
-        if header.format_version != BACKUP_FORMAT_VERSION {
-            return Err(StorageError::Corrupt(format!(
-                "unsupported backup format version {}",
-                header.format_version
-            )));
+        if header.schema_version > SCHEMA_VERSION {
+            return Err(StorageError::NewerSchema {
+                found: header.schema_version,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        match header.format_version {
+            BACKUP_FORMAT_VERSION => {}
+            backup::FORMAT_VAULT_KEYED => {
+                return backup::decode_vault_keyed(&header, header_bytes, body, password);
+            }
+            v => {
+                return Err(StorageError::Corrupt(format!(
+                    "unsupported backup format version {v}"
+                )))
+            }
         }
         let salt = B64
             .decode(&header.salt_b64)
@@ -1229,3 +1314,6 @@ mod tests {
         assert_eq!(v.reveal_secret(&id).unwrap(), "topsecret");
     }
 }
+
+#[cfg(test)]
+mod tests_v02;
