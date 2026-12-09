@@ -50,7 +50,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ],
     "category": "Productivity",
     "shortDescription": "개인용 패스워드 관리 데스크톱 앱",
     "longDescription": "Argon2id + AES-256-GCM으로 봉인된 로컬 vault, 변경 이력, 백업/복구, TOTP, CSV 가져오기까지 갖춘 패스워드 매니저.",
@@ -68,11 +72,25 @@
       "minimumSystemVersion": "11.0"
     },
     "windows": {
-      "wix": {
-        "language": [
-          "en-US",
-          "ko-KR"
-        ]
+      "nsis": {
+        "languages": [
+          "Korean",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY",
+      "endpoints": [
+        "https://github.com/sizzlei/BoxPassword/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

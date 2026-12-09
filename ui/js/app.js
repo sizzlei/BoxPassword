@@ -660,7 +660,7 @@ async function loadNotes(entryId) {
 }
 
 // ============================================================ 자체 다이얼로그 (window.prompt/confirm 대체)
-function showDialog({ title, bodyHtml, bodyText, primaryLabel, secondaryLabel, primaryClass }) {
+function showDialog({ title, bodyHtml, bodyText, primaryLabel, secondaryLabel, primaryClass, tertiaryLabel }) {
   return new Promise((resolve) => {
     $("dialog-title").textContent = title || "";
     $("dialog-body").innerHTML = bodyHtml
@@ -672,6 +672,14 @@ function showDialog({ title, bodyHtml, bodyText, primaryLabel, secondaryLabel, p
       $("modal-dialog").classList.remove("show");
       resolve(value);
     };
+    if (tertiaryLabel) {
+      const t = document.createElement("button");
+      t.className = "btn-ghost";
+      t.style.marginRight = "auto";
+      t.textContent = tertiaryLabel;
+      t.onclick = () => close("tertiary");
+      footer.appendChild(t);
+    }
     if (secondaryLabel) {
       const c = document.createElement("button");
       c.className = "btn-ghost";
@@ -1111,6 +1119,76 @@ $("set-backup-now").addEventListener("click", async () => {
   } catch (e) { m.textContent = String(e); m.className = "msg err"; }
 });
 
+// ============================================================ 업데이트
+let lastUpdateInfo = null;
+let shownUpdateVersion = null;
+
+function updateNotesHtml(info) {
+  const notes = (info.notes || "").trim();
+  if (!notes) return "";
+  return `<div style="margin-top: 10px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; font-size: 12px; color: var(--fg-dim); background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px">${escapeHtml(notes)}</div>`;
+}
+
+async function showUpdateDialog(info) {
+  const res = await showDialog({
+    title: `새 버전 ${info.version}`,
+    bodyHtml: `<p style="margin: 0">현재 v${escapeHtml(info.current_version)} → <b>v${escapeHtml(info.version)}</b></p>
+      ${updateNotesHtml(info)}
+      <p style="margin: 10px 0 0; color: var(--muted); font-size: 11px">
+        설치 전에 Vault 백업을 자동으로 만들고(백업 폴더, <code>pre-${escapeHtml(info.version)}</code>), 잠근 뒤 설치 · 재시작합니다.
+        macOS 에서 업데이트 후 키체인 접근 확인 창이 뜨면 「항상 허용」을 누르세요(자동 잠금 해제가 꺼졌다면 설정에서 다시 켜면 됩니다).
+      </p>`,
+    primaryLabel: "지금 설치",
+    secondaryLabel: "나중에",
+    tertiaryLabel: "이 버전 건너뛰기",
+  });
+  if (res === "tertiary") {
+    try {
+      await invoke("update_skip", { version: info.version });
+      toast(`v${info.version} 알림을 건너뜁니다(설정에서 직접 확인하면 다시 보입니다)`, "ok");
+    } catch (e) { toast(String(e), "err"); }
+    return;
+  }
+  if (res !== true) return;
+  installUpdate(info);
+}
+
+async function installUpdate(info) {
+  showDialog({
+    title: `v${info.version} 설치 중`,
+    bodyHtml: `<p style="margin: 0" id="upd-progress">다운로드 준비 중…</p>
+      <p style="margin: 8px 0 0; color: var(--muted); font-size: 11px">끝나면 앱이 다시 시작됩니다. Windows 는 설치 창이 잠깐 보입니다.</p>`,
+  });
+  try {
+    await invoke("update_install");
+  } catch (e) {
+    $("modal-dialog").classList.remove("show");
+    await showDialog({ title: "업데이트를 설치하지 못했습니다", bodyText: String(e), primaryLabel: "확인" });
+  }
+}
+
+async function checkForUpdate(showResult) {
+  const st = $("set-update-state");
+  if (st) st.textContent = "확인 중…";
+  try {
+    const info = await invoke("update_check");
+    lastUpdateInfo = info;
+    if (info.available) {
+      if (st) st.textContent = `새 버전 ${info.version} 있음`;
+      shownUpdateVersion = info.version;
+      showUpdateDialog(info);
+    } else {
+      if (st) st.textContent = "최신 버전입니다";
+      if (showResult) toast("최신 버전입니다", "ok");
+    }
+  } catch (e) {
+    if (st) st.textContent = "확인 실패";
+    if (showResult) toast(String(e), "err");
+  }
+}
+$("set-update-check").addEventListener("click", () => checkForUpdate(true));
+$("error-update").addEventListener("click", () => checkForUpdate(true));
+
 // ============================================================ 자동 잠금
 const PREFS_KEY = "boxpassword.prefs.v1";
 const DEFAULT_PREFS = {
@@ -1216,6 +1294,7 @@ async function openSettings() {
   $("set-clipboard").value = String(prefs.clipboardMs);
   $("set-msg").textContent = ""; $("set-msg").className = "msg";
   loadAppSettings();
+  invoke("app_version").then((v) => { $("set-version").textContent = `v${v}`; }).catch(() => {});
   // Keychain 토글의 실제 상태는 OS keychain 항목 유무로 판단.
   // keychain_status 는 사유까지 함께 돌려주므로 콘솔에 찍어 디버깅에 사용.
   try {
@@ -1856,6 +1935,25 @@ if (window.__TAURI__?.event?.listen) {
   listen("bp:clipboard-cleared", () => {
     stopClipboardPill();
     toast("클립보드를 비웠습니다", "ok");
+  }).catch(() => {});
+  listen("bp:update-available", (event) => {
+    const info = event.payload;
+    if (!info || !info.available) return;
+    lastUpdateInfo = info;
+    $("set-update-state").textContent = `새 버전 ${info.version} 있음`;
+    if (shownUpdateVersion === info.version) return;
+    shownUpdateVersion = info.version;
+    notify("BoxPassword", `새 버전 ${info.version} 이 있습니다.`);
+    showUpdateDialog(info);
+  }).catch(() => {});
+  listen("bp:show-update", () => checkForUpdate(true)).catch(() => {});
+  listen("bp:update-progress", (event) => {
+    const { downloaded, total } = event.payload || {};
+    const el = $("upd-progress");
+    if (!el) return;
+    el.textContent = total
+      ? `다운로드 중… ${Math.floor((downloaded / total) * 100)}%`
+      : `다운로드 중… ${(downloaded / 1048576).toFixed(1)} MB`;
   }).catch(() => {});
   listen("bp:backup-done", (event) => {
     const { automatic } = event.payload || {};

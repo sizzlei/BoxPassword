@@ -53,7 +53,7 @@ jobs:
           cargo audit
 
   # ────────────────────────────────────────────────
-  # macOS는 .app/.dmg, Windows는 .msi/.exe.
+  # macOS는 .dmg + 업데이터 .app.tar.gz, Windows는 NSIS -setup.exe(+ .sig).
   # 태그 푸시 · 수동 dispatch 일 때만.
   # ────────────────────────────────────────────────
   bundle:
@@ -125,33 +125,64 @@ jobs:
       - name: Install tauri-cli
         run: cargo install tauri-cli --version "^2" --locked
 
+      # 업데이트 서명 준비 확인 — 공개키(tauri.conf.json)와 개인키(시크릿)가 모두 있어야
+      # 업데이터 패키지(.app.tar.gz · -setup.exe)와 .sig 를 만들 수 있다.
+      - name: Check updater signing setup
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if grep -q 'REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY' crates/bp-app/tauri.conf.json; then
+            echo "::error::tauri.conf.json plugins.updater.pubkey 를 실제 공개키로 바꾸세요 (cargo tauri signer generate)"
+            exit 1
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::저장소 시크릿 TAURI_SIGNING_PRIVATE_KEY 가 없습니다"
+            exit 1
+          fi
+
       - name: Build (Tauri bundle)
         working-directory: crates/bp-app
         env:
           # "-" 는 macOS codesign 의 ad-hoc 서명 표기.
           # 빈 문자열을 넣으면 빈 keychain identity 로 sign 시도되어 실패함.
           APPLE_SIGNING_IDENTITY: "-"
-        run: cargo tauri build --target ${{ matrix.target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        # tauri.updater.conf.json 이 createUpdaterArtifacts 를 켠다(로컬 빌드는 서명 키 없이 그대로).
+        run: cargo tauri build --target ${{ matrix.target }} --config tauri.updater.conf.json
 
+      # 업데이트 매니페스트가 가리킬 이름으로 맞춰 모은다.
+      #   macOS  : BoxPassword_<ver>_aarch64.dmg, BoxPassword_<ver>_aarch64.app.tar.gz(.sig)
+      #   Windows: BoxPassword_<ver>_x64-setup.exe(.sig)  (NSIS 만 배포)
       - name: Collect artifacts
         shell: bash
         run: |
           set -e
+          VERSION=$(python3 -c "import json;print(json.load(open('crates/bp-app/tauri.conf.json'))['version'])")
+          B="target/${{ matrix.target }}/release/bundle"
           mkdir -p dist
-          # macOS
-          find target -type d -name "BoxPassword.app" -exec cp -R {} dist/ \; || true
-          find target -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*-setup.exe" \) -exec cp {} dist/ \; || true
-          ls -la dist || true
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            cp "$B"/dmg/*.dmg dist/
+            cp "$B/macos/BoxPassword.app.tar.gz"     "dist/BoxPassword_${VERSION}_aarch64.app.tar.gz"
+            cp "$B/macos/BoxPassword.app.tar.gz.sig" "dist/BoxPassword_${VERSION}_aarch64.app.tar.gz.sig"
+          else
+            cp "$B"/nsis/*-setup.exe dist/
+            cp "$B"/nsis/*-setup.exe.sig dist/
+          fi
+          ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: boxpassword-${{ matrix.artifact }}
           path: dist/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
   # ────────────────────────────────────────────────
-  # 태그 푸시 시 GitHub Release 자동 생성.
+  # 태그 푸시 시 GitHub Release 생성 + 업데이트 매니페스트(latest.json).
+  # 앱은 releases/latest/download/latest.json 을 확인한다. pre-release(예: v0.3.0-beta.1)는
+  # /releases/latest 에서 빠지므로 자동 업데이트 대상이 아니다.
   # ────────────────────────────────────────────────
   release:
     name: github release
@@ -161,15 +192,24 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: List artifacts
-        run: ls -laR dist
+      - name: Make latest.json · SHA256SUMS
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 scripts/ci/make_latest_json.py dist "$VERSION" "$GITHUB_REPOSITORY"
+          ls -laR dist
       - uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/**/*.dmg
-            dist/**/*.msi
+            dist/**/*.app.tar.gz
+            dist/**/*.app.tar.gz.sig
             dist/**/*-setup.exe
+            dist/**/*-setup.exe.sig
+            dist/latest.json
+            dist/SHA256SUMS
           generate_release_notes: true

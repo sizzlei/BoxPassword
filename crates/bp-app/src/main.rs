@@ -10,6 +10,7 @@ mod commands;
 mod keychain;
 mod maintenance;
 mod state;
+mod updater;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -224,8 +225,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let lock_item = MenuItem::with_id(app, "tray-lock", "Vault 잠그기", unlocked, None::<&str>)?;
 
-    MenuBuilder::new(app)
-        .text("tray-quick", "🔍 빠른 검색…   ⌘⇧K")
+    let mut menu = MenuBuilder::new(app);
+    if let Some(v) = updater::pending_version(app) {
+        menu = menu
+            .text("tray-update", format!("⬆ 업데이트 {v} 설치…"))
+            .separator();
+    }
+    menu.text("tray-quick", "🔍 빠른 검색…   ⌘⇧K")
         .text("tray-show", "BoxPassword 창 열기")
         .separator()
         .item(&fav_submenu)
@@ -353,6 +359,10 @@ pub fn refresh_tray(app: &AppHandle) {
 fn handle_tray_menu(app: &AppHandle, id: &str) {
     match id {
         "tray-show" => show_main_window(app),
+        "tray-update" => {
+            show_main_window(app);
+            let _ = app.emit("bp:show-update", ());
+        }
         "tray-quick" => toggle_quick_window(app),
         "tray-lock" => {
             perform_lock(app, LockReason::Manual);
@@ -394,6 +404,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::PendingUpdate::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -456,6 +468,7 @@ fn main() {
             spawn_lock_watcher(app.handle().clone());
             maintenance::spawn(app.handle().clone());
             maintenance::kick(app.handle());
+            updater::spawn_auto_check(app.handle().clone());
 
             Ok(())
         })
@@ -513,6 +526,9 @@ fn main() {
             commands::pick_backup_dir,
             commands::backup_now,
             commands::open_backup_dir,
+            commands::update_check,
+            commands::update_install,
+            commands::update_skip,
             hide_quick_window,
         ])
         .run(tauri::generate_context!())

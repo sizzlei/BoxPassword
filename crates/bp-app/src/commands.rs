@@ -1130,3 +1130,29 @@ pub fn open_backup_dir(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Res
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }
+
+// ============================================================ 업데이트
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<crate::updater::UpdateInfo, String> {
+    crate::updater::check(&app, true).await
+}
+
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    crate::updater::install(&app).await
+}
+
+/// 「이 버전 건너뛰기」 — 자동 확인에서 이 버전을 다시 알리지 않습니다(수동 확인에는 보임).
+#[tauri::command]
+pub fn update_skip(
+    version: Option<String>,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<(), String> {
+    let guard = lock(&state);
+    guard.ensure_openable()?;
+    let mut s = guard.vault.get_settings().map_err(err)?;
+    s.update_skip_version = version;
+    guard.vault.put_settings(&s).map_err(err)?;
+    Ok(())
+}
