@@ -5,29 +5,16 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use bp_core::{EntryId, EntrySummary, EntryVersionSummary, GroupRow, NewEntry, PasswordPolicy};
 use bp_passgen::StrengthSummary;
 use bp_storage::{Vault, VaultStatus};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use zeroize::Zeroize;
 
 use crate::state::AppState;
-
-const CLIPBOARD_CLEAR_AFTER_MS_DEFAULT: u64 = 30_000;
-
-fn hash_text(s: &str) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(s.as_bytes());
-    let res = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&res);
-    out
-}
 
 fn lock<'r>(state: &'r State<'r, Mutex<AppState>>) -> std::sync::MutexGuard<'r, AppState> {
     state.lock().expect("AppState mutex poisoned")
@@ -85,6 +72,7 @@ pub fn initialize_vault(
         let mut guard = lock(&state);
         guard.vault.initialize(&password).map_err(err)?;
         guard.ui_locked = false;
+        guard.last_activity = std::time::SystemTime::now();
         let inner = guard.vault.status().map_err(err)?;
         Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
     };
@@ -107,6 +95,7 @@ pub fn unlock_vault(
         // 있으므로, 마스터 비번이 맞는지는 항상 검증(unlock 재호출).
         guard.vault.unlock(&password).map_err(err)?;
         guard.ui_locked = false;
+        guard.last_activity = std::time::SystemTime::now();
         let inner = guard.vault.status().map_err(err)?;
         Ok::<AppVaultStatus, String>(make_app_status(inner, guard.ui_locked))
     };
@@ -122,21 +111,24 @@ pub fn lock_vault(
     app: AppHandle,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<AppVaultStatus, String> {
-    // keychain 자동 해제가 켜진 상태라면 vault.lock() 까지 가지 않고 UI 만
-    // 잠금 상태로 표시 → 트레이 / Quick Search 가 계속 동작.
-    // 키체인이 없다면 진짜로 vault.lock().
-    let keychain_on = crate::keychain::has_entry();
-    let status = {
-        let mut guard = lock(&state);
-        guard.ui_locked = true;
-        if !keychain_on {
-            guard.vault.lock();
-        }
-        let inner = guard.vault.status().map_err(err)?;
-        make_app_status(inner, guard.ui_locked)
-    };
-    crate::refresh_tray(&app);
-    Ok(status)
+    crate::perform_lock(&app, crate::LockReason::Manual);
+    let guard = lock(&state);
+    let inner = guard.vault.status().map_err(err)?;
+    Ok(make_app_status(inner, guard.ui_locked))
+}
+
+/// UI 설정의 자동 잠금 정책을 백엔드에 알려 줍니다(앱 시작 · 설정 변경 때).
+#[tauri::command]
+pub fn set_lock_policy(policy: crate::state::LockPolicy, state: State<'_, Mutex<AppState>>) {
+    let mut guard = lock(&state);
+    guard.lock_policy = policy;
+    guard.last_activity = std::time::SystemTime::now();
+}
+
+/// 사용자 활동 알림(UI 가 적당한 간격으로 호출). 비활동 타이머를 다시 시작합니다.
+#[tauri::command]
+pub fn note_activity(state: State<'_, Mutex<AppState>>) {
+    lock(&state).last_activity = std::time::SystemTime::now();
 }
 
 #[tauri::command]
@@ -597,11 +589,7 @@ pub async fn import_vault(
 }
 
 /// 항목의 비밀을 OS 클립보드에 넣고 일정 시간 뒤 자동 클리어합니다.
-///
-/// 평문 비밀은 우리 메모리에 거의 머무르지 않습니다:
-/// 클립보드 set 직후 SHA-256 해시만 남기고 즉시 zeroize합니다.
-/// 시간이 지나 클립보드를 비울 때, 그 사이 사용자가 다른 것을 복사했는지
-/// 현재 클립보드 내용의 해시로만 판별합니다.
+/// 클립보드 기록 · 클라우드 동기화 제외 표식을 함께 붙입니다([`crate::clipboard`]).
 #[tauri::command]
 pub fn copy_to_clipboard(
     entry_id: String,
@@ -609,38 +597,17 @@ pub fn copy_to_clipboard(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<u64, String> {
     let id = EntryId::parse(&entry_id).ok_or_else(|| "invalid entry id".to_string())?;
-    let mut secret = lock(&state).vault.reveal_secret(&id).map_err(err)?;
-
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    clipboard
-        .set_text(secret.clone())
-        .map_err(|e| e.to_string())?;
-    let expected_hash = hash_text(&secret);
-    secret.zeroize();
-
-    let delay = delay_ms
-        .unwrap_or(CLIPBOARD_CLEAR_AFTER_MS_DEFAULT)
-        .max(1000);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(delay));
-        if let Ok(mut cb) = arboard::Clipboard::new() {
-            if let Ok(current) = cb.get_text() {
-                if hash_text(&current) == expected_hash {
-                    let _ = cb.set_text("");
-                }
-            }
-        }
-    });
-
-    Ok(delay / 1000)
+    let secret = lock(&state).vault.reveal_secret(&id).map_err(err)?;
+    crate::clipboard::copy_secret(
+        secret,
+        delay_ms.unwrap_or(crate::clipboard::CLEAR_AFTER_MS_DEFAULT),
+    )
 }
 
 /// 클립보드를 즉시 비웁니다(현재 내용이 무엇이든 비움).
 #[tauri::command]
 pub fn clear_clipboard() -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_text("").map_err(|e| e.to_string())?;
-    Ok(())
+    crate::clipboard::clear()
 }
 
 // ============================================================ 건강 검진
@@ -727,7 +694,7 @@ pub fn analyze_health(state: State<'_, Mutex<AppState>>) -> Result<HealthReport,
             });
         }
 
-        let h = hash_text(&secret);
+        let h = crate::clipboard::digest(&secret);
         secret.zeroize();
 
         groups.entry(h).or_default().push(HealthEntryRef {

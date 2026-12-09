@@ -2034,22 +2034,27 @@
       }
       let prefs = loadPrefs();
 
-      let inactivityTimer = null;
       let lastActivityAt = Date.now();
 
       function isUnlockedView() {
         return !$("view-unlocked").classList.contains("hidden");
       }
 
-      function clearInactivityTimer() {
-        if (inactivityTimer) { clearTimeout(inactivityTimer); inactivityTimer = null; }
+      // 비활동 · 슬립 잠금은 백엔드 감시 스레드가 판단합니다(창이 숨겨져 웹뷰 타이머가 멈춰도 동작).
+      // UI 는 정책을 넘기고, 활동을 알리고, 카운트다운만 그립니다.
+      function pushLockPolicy() {
+        invoke("set_lock_policy", {
+          policy: { auto_lock_ms: prefs.autoLockMs || 0, lock_on_sleep: !!prefs.lockOnSleep },
+        }).catch(() => {});
+        lastActivityAt = Date.now();
       }
+      // 호환용 이름 — 기존 호출부(잠금 해제 직후 등)에서 카운트다운을 다시 시작합니다.
+      function scheduleAutoLock() { lastActivityAt = Date.now(); }
+      function clearInactivityTimer() {}
 
-      function scheduleAutoLock() {
-        clearInactivityTimer();
-        if (!isUnlockedView()) return;
-        if (!prefs.autoLockMs || prefs.autoLockMs <= 0) return;
-        inactivityTimer = setTimeout(triggerAutoLock, prefs.autoLockMs);
+      function closeAllModals() {
+        ["modal-new", "modal-change", "modal-backup", "modal-dialog", "modal-settings"]
+          .forEach((id) => $(id)?.classList.remove("show"));
       }
 
       async function triggerAutoLock() {
@@ -2057,17 +2062,21 @@
         try {
           await invoke("lock_vault");
           selectedId = null;
-          ["modal-new", "modal-change", "modal-backup", "modal-dialog", "modal-settings"]
-            .forEach((id) => $(id)?.classList.remove("show"));
-          toast("자동 잠금되었습니다", "ok");
-          notify("BoxPassword", "비활동 감지로 vault가 자동 잠금되었습니다.");
+          closeAllModals();
+          toast("잠금되었습니다", "ok");
           await refreshStatus();
-        } catch (e) { toast("자동 잠금 실패: " + e, "err"); }
+        } catch (e) { toast("잠금 실패: " + e, "err"); }
       }
 
+      let lastActivitySentAt = 0;
       function noteActivity() {
         lastActivityAt = Date.now();
-        if (isUnlockedView()) scheduleAutoLock();
+        if (!isUnlockedView()) return;
+        // 백엔드 알림은 5초에 한 번만.
+        if (lastActivityAt - lastActivitySentAt >= 5000) {
+          lastActivitySentAt = lastActivityAt;
+          invoke("note_activity").catch(() => {});
+        }
       }
 
       // 사용자 활동 이벤트들 — passive로 등록해 스크롤 성능 영향 없음.
@@ -2080,7 +2089,7 @@
         if (prefs.lockOnBlur && isUnlockedView()) triggerAutoLock();
       });
       // 다시 포커스 받으면 타이머 재시작
-      window.addEventListener("focus", () => { if (isUnlockedView()) scheduleAutoLock(); });
+      window.addEventListener("focus", () => { lastActivitySentAt = 0; noteActivity(); });
 
       // ============================================================ 설정 모달
       const setModal = $("modal-settings");
@@ -2117,7 +2126,7 @@
       $("set-autolock").addEventListener("change", (e) => {
         prefs.autoLockMs = parseInt(e.target.value, 10) || 0;
         savePrefs(prefs);
-        scheduleAutoLock();
+        pushLockPolicy();
         const label = e.target.options[e.target.selectedIndex].textContent;
         $("set-msg").textContent = `자동 잠금: ${label}`;
         $("set-msg").className = "msg ok";
@@ -2131,6 +2140,7 @@
       $("set-locksleep").addEventListener("change", (e) => {
         prefs.lockOnSleep = !!e.target.checked;
         savePrefs(prefs);
+        pushLockPolicy();
         $("set-msg").textContent = prefs.lockOnSleep ? "슬립 후 자동 잠금: 켬" : "슬립 후 자동 잠금: 끔";
         $("set-msg").className = "msg ok";
       });
@@ -2733,19 +2743,22 @@
           stopClipboardPill();
           toast("클립보드를 비웠습니다", "ok");
         }).catch(() => {});
-        listen("bp:system-resumed", async (event) => {
-          if (!prefs.lockOnSleep) return;
-          if (!isUnlockedView()) return;
-          try {
-            await invoke("lock_vault");
-            selectedId = null;
-            await refreshStatus();
+        listen("bp:auto-locked", async (event) => {
+          const { reason, seconds } = event.payload || {};
+          selectedId = null;
+          closeAllModals();
+          await refreshStatus();
+          if (reason === "sleep") {
             toast("시스템 복귀 감지 → 자동 잠금", "ok");
-            notify("BoxPassword", `시스템 슬립 (${event.payload}초) 감지로 자동 잠금되었습니다.`);
-          } catch (_) {}
+            notify("BoxPassword", `시스템 슬립(${seconds}초) 감지로 자동 잠금되었습니다.`);
+          } else {
+            toast("자동 잠금되었습니다", "ok");
+            notify("BoxPassword", "비활동 감지로 vault가 자동 잠금되었습니다.");
+          }
         }).catch(() => {});
       }
 
+      pushLockPolicy();
       refreshStatus();
     </script>
   </body>

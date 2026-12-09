@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+mod clipboard;
 mod commands;
 mod keychain;
 mod state;
@@ -12,7 +13,6 @@ mod state;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use tauri::{
     image::Image,
     menu::{Menu, MenuBuilder, MenuItem, SubmenuBuilder},
@@ -20,7 +20,6 @@ use tauri::{
     AppHandle, Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use zeroize::Zeroize;
 
 use crate::state::AppState;
 
@@ -55,35 +54,6 @@ fn toggle_quick_window(app: &AppHandle) {
             let _ = w.set_focus();
         }
     }
-}
-
-// ---------- 공용 도우미 (트레이용) ----------
-fn hash_text(s: &str) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(s.as_bytes());
-    let r = h.finalize();
-    let mut o = [0u8; 32];
-    o.copy_from_slice(&r);
-    o
-}
-
-fn copy_to_clipboard_clearing(text: String, delay_ms: u64) {
-    if let Ok(mut cb) = arboard::Clipboard::new() {
-        let _ = cb.set_text(text.clone());
-    }
-    let expected = hash_text(&text);
-    let mut buf = text;
-    buf.zeroize();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(delay_ms));
-        if let Ok(mut cb) = arboard::Clipboard::new() {
-            if let Ok(cur) = cb.get_text() {
-                if hash_text(&cur) == expected {
-                    let _ = cb.set_text(String::new());
-                }
-            }
-        }
-    });
 }
 
 // ---------- 트레이 액션 ----------
@@ -127,8 +97,9 @@ fn tray_copy_entry(app: &AppHandle, entry_id_str: &str) {
         guard.vault.reveal_secret(&id).ok()
     };
     if let Some(secret) = secret_opt {
-        copy_to_clipboard_clearing(secret, 30_000);
-        let _ = app.emit("bp:clipboard-set", 30_u64);
+        if crate::clipboard::copy_secret(secret, clipboard::CLEAR_AFTER_MS_DEFAULT).is_ok() {
+            let _ = app.emit("bp:clipboard-set", 30_u64);
+        }
     }
 }
 
@@ -164,8 +135,9 @@ fn tray_generate(app: &AppHandle, kind: &str) {
     match bp_passgen::generate(&policy, 1) {
         Ok(mut pwds) => {
             if let Some(pw) = pwds.pop() {
-                copy_to_clipboard_clearing(pw, 30_000);
-                let _ = app.emit("bp:generated", 30_u64);
+                if clipboard::copy_secret(pw, clipboard::CLEAR_AFTER_MS_DEFAULT).is_ok() {
+                    let _ = app.emit("bp:generated", 30_u64);
+                }
             }
         }
         Err(e) => tracing::warn!(error = %e, "tray generate failed"),
@@ -266,6 +238,97 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .build()
 }
 
+// ---------- 잠금 ----------
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockReason {
+    Manual,
+    Idle,
+    Sleep,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct AutoLocked {
+    reason: LockReason,
+    /// 슬립이면 감지한 슬립 시간(초).
+    seconds: u64,
+}
+
+/// 잠금 공통 처리 — 수동 잠금(UI · 트레이)과 자동 잠금(비활동 · 슬립)이 모두 이 함수를 거칩니다.
+///
+/// keychain 자동 해제가 켜져 있으면 UI 만 잠그고 vault 는 메모리에 둡니다(트레이 · Quick Search
+/// 계속 동작 — 알려진 제약). 꺼져 있으면 vault 키까지 메모리에서 지웁니다.
+pub fn perform_lock(app: &AppHandle, reason: LockReason) {
+    let keychain_on = keychain::has_entry();
+    {
+        let state = app.state::<Mutex<AppState>>();
+        let mut guard = state.lock().expect("AppState mutex poisoned");
+        guard.ui_locked = true;
+        if !keychain_on {
+            guard.vault.lock();
+        }
+    }
+    tracing::info!(?reason, keychain_on, "vault locked");
+    refresh_tray(app);
+    let _ = app.emit("bp:status-changed", ());
+}
+
+/// 비활동 · 슬립 감시 스레드.
+///
+/// 판단은 벽시계(`SystemTime`)로 합니다. macOS 의 `Instant` 는 슬립 동안 멈추기 때문에
+/// `Instant` 간격만으로는 슬립을 알아챌 수 없습니다. 벽시계가 틱 간격보다 크게 건너뛰면 슬립
+/// (또는 장시간 정지)으로 봅니다. 사용자가 시계를 앞으로 크게 돌린 경우도 같이 잡히지만
+/// 결과가 "잠금" 이라 안전한 쪽입니다.
+fn spawn_lock_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        const TICK: Duration = Duration::from_secs(5);
+        const SLEEP_GAP: Duration = Duration::from_secs(30);
+        let mut last_tick = std::time::SystemTime::now();
+        loop {
+            std::thread::sleep(TICK);
+            let now = std::time::SystemTime::now();
+            let gap = now.duration_since(last_tick).unwrap_or_default();
+            last_tick = now;
+
+            let (ui_unlocked, policy, idle) = {
+                let state = app.state::<Mutex<AppState>>();
+                let guard = state.lock().expect("AppState mutex poisoned");
+                let idle = now.duration_since(guard.last_activity).unwrap_or_default();
+                (guard.ui_unlocked(), guard.lock_policy, idle)
+            };
+
+            if gap >= TICK + SLEEP_GAP {
+                tracing::info!(?gap, "system resumed (wall-clock gap)");
+                if ui_unlocked && policy.lock_on_sleep {
+                    perform_lock(&app, LockReason::Sleep);
+                    let _ = app.emit(
+                        "bp:auto-locked",
+                        AutoLocked {
+                            reason: LockReason::Sleep,
+                            seconds: gap.as_secs(),
+                        },
+                    );
+                    continue;
+                }
+            }
+
+            if ui_unlocked
+                && policy.auto_lock_ms > 0
+                && idle >= Duration::from_millis(policy.auto_lock_ms)
+            {
+                perform_lock(&app, LockReason::Idle);
+                let _ = app.emit(
+                    "bp:auto-locked",
+                    AutoLocked {
+                        reason: LockReason::Idle,
+                        seconds: idle.as_secs(),
+                    },
+                );
+            }
+        }
+    });
+}
+
 pub fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("bp-tray") else {
         return;
@@ -291,25 +354,11 @@ fn handle_tray_menu(app: &AppHandle, id: &str) {
         "tray-show" => show_main_window(app),
         "tray-quick" => toggle_quick_window(app),
         "tray-lock" => {
-            // lock_vault 커맨드와 동일한 의미: keychain 자동 해제가 켜져 있으면
-            // UI 만 잠그고 vault 는 메모리에 유지, 그렇지 않으면 진짜 잠금.
-            let keychain_on = keychain::has_entry();
-            {
-                let state = app.state::<Mutex<AppState>>();
-                let mut guard = state.lock().expect("AppState mutex poisoned");
-                guard.ui_locked = true;
-                if !keychain_on {
-                    guard.vault.lock();
-                }
-            }
-            refresh_tray(app);
-            let _ = app.emit("bp:status-changed", ());
+            perform_lock(app, LockReason::Manual);
             show_main_window(app);
         }
         "tray-clear" => {
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                let _ = cb.set_text(String::new());
-            }
+            let _ = clipboard::clear();
             let _ = app.emit("bp:clipboard-cleared", ());
         }
         "tray-quit" => app.exit(0),
@@ -401,24 +450,7 @@ fn main() {
             }
             refresh_tray(app.handle());
 
-            // 슬립/장시간 미사용 감지: 모놀로닉 시계가 멈춘 만큼의 갭을 신호로 활용.
-            // 시스템이 잠들었다 깨면 sleep 했던 시간만큼 갭이 생긴다.
-            let app_handle = app.handle().clone();
-            std::thread::spawn(move || {
-                let interval = Duration::from_secs(10);
-                let threshold = Duration::from_secs(15);
-                let mut last = std::time::Instant::now();
-                loop {
-                    std::thread::sleep(interval);
-                    let now = std::time::Instant::now();
-                    let gap = now.duration_since(last);
-                    last = now;
-                    if gap >= threshold {
-                        tracing::info!(?gap, "system resumed from sleep");
-                        let _ = app_handle.emit("bp:system-resumed", gap.as_secs());
-                    }
-                }
-            });
+            spawn_lock_watcher(app.handle().clone());
 
             Ok(())
         })
@@ -463,6 +495,8 @@ fn main() {
             commands::entry_totp_code,
             commands::set_rotation_days,
             commands::app_version,
+            commands::set_lock_policy,
+            commands::note_activity,
             hide_quick_window,
         ])
         .run(tauri::generate_context!())

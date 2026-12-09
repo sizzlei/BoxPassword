@@ -1,6 +1,7 @@
 //! 앱 상태 — 열려 있는 Vault 핸들 1개와 부수 정보.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use bp_storage::{StorageResult, Vault};
 
@@ -15,13 +16,41 @@ pub struct AppState {
     /// `vault.lock()` 까지 호출하므로 이 플래그와 `vault.is_unlocked()` 가
     /// 동시에 변합니다.
     pub ui_locked: bool,
+    /// 자동 잠금 정책. UI 설정에서 `set_lock_policy` 로 넘겨받고, 판단은 백엔드 감시 스레드가 합니다
+    /// (창이 숨겨져 웹뷰 타이머가 멈춰도 잠금이 걸리도록).
+    pub lock_policy: LockPolicy,
+    /// 마지막 사용자 활동 시각(벽시계). 슬립 시간도 비활동으로 계산되도록 `SystemTime` 을 씁니다.
+    pub last_activity: SystemTime,
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct LockPolicy {
+    /// 0 이면 비활동 잠금 끔.
+    pub auto_lock_ms: u64,
+    pub lock_on_sleep: bool,
+}
+
+impl Default for LockPolicy {
+    fn default() -> Self {
+        Self {
+            auto_lock_ms: 5 * 60 * 1000,
+            lock_on_sleep: true,
+        }
+    }
 }
 
 impl AppState {
+    /// UI 가 잠금 해제된 화면을 보여 주는 중인지(= 자동 잠금 대상인지).
+    pub fn ui_unlocked(&self) -> bool {
+        self.vault.is_unlocked() && !self.ui_locked
+    }
+
     pub fn open<P: AsRef<Path>>(path: P) -> StorageResult<Self> {
         Ok(Self {
             vault: Vault::open(path)?,
             ui_locked: false,
+            lock_policy: LockPolicy::default(),
+            last_activity: SystemTime::now(),
         })
     }
 }
