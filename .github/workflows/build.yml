@@ -1,16 +1,20 @@
 name: build
 
-# 일반 커밋 / PR 에서는 동작하지 않음.
-# 태그(v*) 푸시 또는 수동 dispatch 일 때만 lint → test → 번들 → release 흐름 실행.
+# main 푸시 · PR: lint + test + cargo audit 만.
+# 태그(v*) 푸시 · 수동 dispatch: 위 검사 → 번들 → (태그면) release.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   # ────────────────────────────────────────────────
-  # 위 트리거(tag push / workflow_dispatch) 일 때만 실행.
-  # 일반 커밋·PR 에서는 이 job 자체가 시작되지 않음.
+  # 모든 트리거에서 실행. fmt · clippy · test · cargo audit 중 하나라도 실패하면 중단.
   # ────────────────────────────────────────────────
   check:
     name: lint + test
@@ -28,17 +32,13 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev
       - uses: Swatinem/rust-cache@v2
 
-      # 포맷·클리피는 정보용 (실패해도 워크플로는 통과). 진짜 결정자는 cargo test.
-      - name: rustfmt (informational)
-        continue-on-error: true
-        run: cargo fmt --check
-      - name: clippy (informational)
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets --no-deps
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
 
-      # 실제 빌드 + 테스트.
       - name: cargo test
-        # Tauri의 그래픽 의존성 때문에 bp-app 통합 테스트는 CI에서 어려움 — 나머지만.
+        # Tauri 의 그래픽 의존성 때문에 bp-app 은 빌드(clippy)까지만 확인.
         run: |
           cargo test -p bp-core --no-fail-fast
           cargo test -p bp-crypto --no-fail-fast
@@ -46,13 +46,20 @@ jobs:
           cargo test -p bp-storage --no-fail-fast
           cargo test -p bp-otp --no-fail-fast
 
+      # 취약점(RUSTSEC vulnerability)이 있으면 실패. unmaintained · unsound 경고는 표시만.
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
   # ────────────────────────────────────────────────
   # macOS는 .app/.dmg, Windows는 .msi/.exe.
-  # 위 트리거(tag / dispatch) 자체가 게이트라 추가 if 불필요.
+  # 태그 푸시 · 수동 dispatch 일 때만.
   # ────────────────────────────────────────────────
   bundle:
     name: bundle (${{ matrix.os }})
     needs: check
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

@@ -8,7 +8,7 @@
 - 마스터 비밀번호 변경 — vault_key 재봉인으로 옛 비번 무효화.
 
 ### Storage
-- 단일 SQLite 파일(WAL) — `vault_meta / entries / entry_versions / groups / password_policies / otp_links / audit_log`.
+- 단일 SQLite 파일(WAL) — `vault_meta / entries / entry_versions / groups` (초기 설계 문서의 `password_policies / otp_links / audit_log` 는 만들지 않았다).
 - 멱등 ALTER + `pragma_table_info` 마이그레이션 (`favorite`, `group_id`, `notes_cipher`, `totp_seed_cipher`,
   `totp_algorithm`, `totp_period`, `totp_digits`, `rotation_days`).
 - `.bpvault` 백업 포맷: `MAGIC("BPV1") | header_len | header_json | aead_body`, AAD 에 헤더 통째.
