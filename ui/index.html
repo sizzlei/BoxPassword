@@ -1,1150 +1,471 @@
 <!doctype html>
 <html lang="ko">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BoxPassword</title>
-    <style>
-      :root {
-        color-scheme: dark light;
-        --bg: #0d1117;
-        --bg-2: #11161d;
-        --panel: #161c25;
-        --panel-2: #1c232d;
-        --panel-3: #232c38;
-        --line: #2a3340;
-        --line-2: #3b4756;
-        --fg: #e8edf3;
-        --fg-dim: #c2cad4;
-        --muted: #8c97a3;
-        --muted-2: #5e6773;
-        --accent: #ef4d4d;
-        --accent-2: #ff6f6f;
-        --accent-3: #b91c1c;
-        --gold: #e0a93a;
-        --danger: #ff8a8a;
-        --ok: #6cd07a;
-        --warn: #e6c34a;
-        --shadow-modal: 0 24px 80px rgba(0, 0, 0, .55);
-        --shadow-toast: 0 8px 28px rgba(0, 0, 0, .45);
-        --shadow-card: 0 1px 0 rgba(255,255,255,.02), 0 6px 18px rgba(0,0,0,.18);
-        --gradient-brand: linear-gradient(135deg, #ef4d4d, #b91c1c);
-        font-family: -apple-system, "SF Pro Text", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
-      }
-      [data-theme="light"] {
-        color-scheme: light;
-        --bg: #faf6f7;
-        --bg-2: #ffffff;
-        --panel: #ffffff;
-        --panel-2: #f6eced;
-        --panel-3: #ebd9dc;
-        --line: #ead5d8;
-        --line-2: #d8b8be;
-        --fg: #2a151a;
-        --fg-dim: #4b2c33;
-        --muted: #836068;
-        --muted-2: #ad8a91;
-        --accent: #dc2626;
-        --accent-2: #ef4444;
-        --accent-3: #991b1b;
-        --gold: #b07a18;
-        --danger: #b91c1c;
-        --ok: #1f9a52;
-        --warn: #b07b00;
-        --shadow-modal: 0 24px 60px rgba(80, 12, 20, .18);
-        --shadow-toast: 0 8px 28px rgba(80, 12, 20, .18);
-        --shadow-card: 0 1px 0 rgba(255,255,255,.4), 0 6px 18px rgba(80,12,20,.07);
-        --gradient-brand: linear-gradient(135deg, #dc2626, #991b1b);
-      }
-      /* 부드러운 색상 전환 (테마 변경 시) */
-      html, body { transition: background-color .2s ease, color .2s ease; }
-      .auth-card, .topbar, .sidebar, .list, .detail, .modal, .toast,
-      .fields, .versions, .gen, .stat, .health-section, .clipboard-pill, .pill,
-      input, button, textarea, select { transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
-      * { box-sizing: border-box; }
-      html, body {
-        margin: 0; padding: 0; height: 100%;
-        background: var(--bg); color: var(--fg);
-        -webkit-font-smoothing: antialiased;
-        font-size: 13px;
-      }
-      button { font: inherit; cursor: pointer; }
-      input, textarea {
-        font: inherit; color: var(--fg);
-        background: var(--panel-2); border: 1px solid var(--line);
-        border-radius: 7px; padding: 8px 10px;
-      }
-      input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
-      .hidden { display: none !important; }
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BoxPassword</title>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="vendor/phosphor/regular/style.css" />
+  <link rel="stylesheet" href="vendor/phosphor/fill/style.css" />
+  <link rel="stylesheet" href="vendor/phosphor/duotone/style.css" />
+  <link rel="stylesheet" href="vendor/argus.min.css" />
+  <link rel="stylesheet" href="vendor/themes/red.min.css" />
+  <link rel="stylesheet" href="css/bp.css" />
+</head>
+<body>
 
-      /* ===== Setup / Lock (centered card) ===== */
-      .centered { min-height: 100vh; display: grid; place-items: center; padding: 40px; }
-      .auth-card {
-        width: 100%; max-width: 420px;
-        background: var(--panel); border: 1px solid var(--line);
-        border-radius: 14px; padding: 32px;
-      }
-      .auth-card h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-      .auth-card p.lead { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
-      .auth-art { display: flex; justify-content: center; margin-bottom: 14px; }
-      .auth-art svg { filter: drop-shadow(0 8px 20px rgba(220, 38, 38, .28)); }
-      .auth-card label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; font-weight: 500; }
-      .auth-card input { width: 100%; }
-      .auth-card .btn-row { margin-top: 18px; }
-      .auth-card .msg { margin-top: 10px; min-height: 16px; font-size: 12px; }
-      .msg.err { color: var(--danger); }
-      .msg.ok { color: var(--ok); }
-
-      .btn-primary {
-        width: 100%;
-        background: var(--accent); color: white; border: 1px solid var(--accent);
-        border-radius: 8px; padding: 10px 14px; font-weight: 600;
-      }
-      .btn-primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
-      .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-
-      .btn-ghost {
-        background: transparent; color: var(--fg-dim); border: 1px solid var(--line);
-        border-radius: 7px; padding: 6px 10px; font-size: 12px;
-      }
-      .btn-ghost:hover { background: var(--panel-2); color: var(--fg); }
-
-      .btn-icon {
-        background: transparent; border: none; color: var(--muted);
-        padding: 6px; border-radius: 6px;
-        display: inline-flex; align-items: center; justify-content: center;
-      }
-      .btn-icon:hover { background: var(--panel-3); color: var(--fg); }
-      /* 아이콘 path가 클릭 영역을 갉아먹지 않도록 항상 부모 버튼이 이벤트 타깃이 되게 함. */
-      .btn-icon svg, .btn-icon path, .btn-icon rect, .btn-icon circle { pointer-events: none; }
-
-      .icon { width: 16px; height: 16px; stroke-width: 1.75; }
-      .icon-sm { width: 14px; height: 14px; stroke-width: 1.75; }
-
-      /* ===== Main 3-pane shell ===== */
-      .shell {
-        display: grid;
-        grid-template-columns: 220px 340px 1fr;
-        grid-template-rows: 44px 1fr;
-        grid-template-areas:
-          "topbar topbar topbar"
-          "sidebar list detail";
-        height: 100vh;
-      }
-      .topbar {
-        grid-area: topbar;
-        display: flex; align-items: center; gap: 12px;
-        padding: 0 14px;
-        background: var(--bg-2);
-        border-bottom: 1px solid var(--line);
-        -webkit-app-region: drag;
-      }
-      .brand {
-        font-weight: 700; letter-spacing: -.01em;
-        display: inline-flex; align-items: center; gap: 8px;
-      }
-      .brand .logo {
-        width: 24px; height: 24px; flex-shrink: 0;
-        filter: drop-shadow(0 1px 2px rgba(0,0,0,.18));
-      }
-      .topbar .spacer { flex: 1; }
-      .topbar .meta { color: var(--muted-2); font-size: 11px; -webkit-app-region: no-drag; }
-      .topbar .btn-ghost { -webkit-app-region: no-drag; }
-      .pill {
-        display: inline-flex; align-items: center; gap: 6px;
-        background: var(--panel-2); border: 1px solid var(--line);
-        color: var(--muted); font-size: 11px;
-        padding: 3px 9px; border-radius: 999px;
-      }
-      .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-      .pill.warn .dot { background: var(--warn); }
-      .pill.danger .dot { background: var(--danger); }
-      .clipboard-pill {
-        display: none;
-        align-items: center; gap: 8px;
-        background: var(--panel-2); border: 1px solid var(--line);
-        color: var(--fg-dim); font-size: 11px;
-        padding: 4px 10px 4px 8px; border-radius: 999px;
-        -webkit-app-region: no-drag;
-        margin-right: 6px;
-      }
-      .clipboard-pill.show { display: inline-flex; }
-      .clipboard-pill .ring {
-        width: 14px; height: 14px; border-radius: 50%;
-        background: conic-gradient(var(--gold) calc(var(--pct, 100) * 1%), var(--line) 0);
-        display: inline-block;
-      }
-      .clipboard-pill button {
-        background: transparent; border: none; color: var(--muted);
-        cursor: pointer; padding: 0; font-size: 11px;
-      }
-      .clipboard-pill button:hover { color: var(--danger); }
-
-      .sidebar {
-        grid-area: sidebar;
-        background: var(--bg-2);
-        border-right: 1px solid var(--line);
-        display: flex; flex-direction: column;
-        min-height: 0;
-      }
-      .sidebar-main { flex: 1; overflow-y: auto; padding: 12px 8px; }
-      .sidebar-foot { padding: 10px 10px 12px; border-top: 1px solid var(--line); background: var(--bg-2); }
-      .vault-card {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 10px 12px;
-        display: flex; flex-direction: column; gap: 4px;
-      }
-      .vault-card .status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg); font-weight: 600; }
-      .vault-card .status .dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); background: var(--ok); }
-      .vault-card .status.locked .dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
-      .vault-card .meta { color: var(--muted); font-size: 11px; display: flex; gap: 8px; align-items: center; }
-      .vault-card .meta .sep { color: var(--muted-2); }
-      .vault-card .path { color: var(--muted-2); font-size: 10px; word-break: break-all; line-height: 1.35; font-family: ui-monospace, Menlo, monospace; }
-      .color-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-      .btn-tiny {
-        background: transparent; border: 1px solid var(--line);
-        color: var(--muted); padding: 1px 7px; border-radius: 6px;
-        font-size: 12px; cursor: pointer; line-height: 1.4;
-      }
-      .btn-tiny:hover { background: var(--panel-2); color: var(--fg); }
-      .nav li.empty-li { color: var(--muted-2); cursor: default; font-size: 11px; padding: 4px 10px; }
-      .nav li.empty-li:hover { background: transparent; color: var(--muted-2); }
-      .palette { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
-      .swatch {
-        width: 24px; height: 24px; border-radius: 50%;
-        border: 2px solid transparent; cursor: pointer; padding: 0;
-        transition: transform .1s ease, border-color .15s ease;
-      }
-      .swatch:hover { transform: scale(1.1); }
-      .swatch.active { border-color: var(--fg); }
-      .group-row {
-        display: grid; grid-template-columns: auto 1fr auto auto auto;
-        gap: 8px; align-items: center;
-        padding: 8px 8px; border-radius: 8px;
-        border: 1px solid var(--line);
-        margin-bottom: 6px;
-      }
-      .group-row .gname {
-        outline: none; border-radius: 4px; padding: 1px 4px; min-width: 60px;
-      }
-      .group-row .gname[contenteditable="true"] { background: var(--panel-2); }
-      .group-row .gcount { color: var(--muted); font-size: 11px; }
-      .group-pill {
-        display: inline-flex; align-items: center; gap: 6px;
-        background: var(--panel-2); border: 1px solid var(--line);
-        color: var(--fg-dim); font-size: 11px;
-        padding: 3px 10px 3px 8px; border-radius: 999px;
-        cursor: pointer; user-select: none;
-        margin-left: 8px;
-        transition: background-color .12s ease;
-      }
-      .group-pill:hover { background: var(--panel-3); }
-      .group-pill.empty { color: var(--muted-2); }
-      .sidebar .sec { color: var(--muted-2); text-transform: uppercase; letter-spacing: .06em; font-size: 10px; margin: 8px 10px; }
-      .nav { list-style: none; padding: 0; margin: 0; }
-      .nav li {
-        display: flex; align-items: center; gap: 8px;
-        padding: 7px 10px; border-radius: 7px; color: var(--fg-dim);
-        cursor: pointer; user-select: none;
-      }
-      .nav li:hover { background: var(--panel-2); color: var(--fg); }
-      .nav li.active { background: var(--panel-3); color: var(--fg); }
-      .nav li .count { margin-left: auto; color: var(--muted-2); font-size: 11px; }
-
-      .list {
-        grid-area: list;
-        background: var(--bg);
-        border-right: 1px solid var(--line);
-        display: flex; flex-direction: column;
-        overflow: hidden;
-      }
-      .list-head {
-        padding: 10px 12px;
-        display: flex; gap: 8px; align-items: center;
-        border-bottom: 1px solid var(--line);
-        background: var(--bg-2);
-      }
-      .list-head input.search {
-        flex: 1; background: var(--panel-2); border-color: var(--line);
-        padding: 7px 10px; font-size: 12px;
-      }
-      .list-scroll { flex: 1; overflow-y: auto; }
-      .item {
-        padding: 11px 14px; border-bottom: 1px solid var(--line);
-        cursor: pointer; user-select: none;
-        display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center;
-        position: relative;
-      }
-      .item:hover { background: var(--panel); }
-      .item.active { background: var(--panel-2); border-left: 2px solid var(--accent); padding-left: 12px; }
-      .item .avatar {
-        width: 32px; height: 32px; border-radius: 7px;
-        background: var(--panel-3);
-        display: inline-flex; align-items: center; justify-content: center;
-        font-weight: 700; color: var(--fg-dim); font-size: 13px;
-        position: relative;
-      }
-      .item .avatar .star {
-        position: absolute; top: -4px; right: -4px;
-        font-size: 10px; color: var(--warn);
-        text-shadow: 0 0 2px var(--bg);
-      }
-      .item .title { font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: 6px; }
-      .item .sub { color: var(--muted); font-size: 11px; margin-top: 1px;
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .item .hover-actions {
-        display: none; align-items: center; gap: 2px;
-      }
-      .item:hover .hover-actions { display: inline-flex; }
-      .item .hover-actions .btn-icon { padding: 4px; }
-      .item .hover-actions .btn-icon:hover { background: var(--panel-3); color: var(--accent-2); }
-      .list-empty { padding: 30px 16px; color: var(--muted); text-align: center; font-size: 12px; }
-
-      .detail {
-        grid-area: detail;
-        overflow-y: auto;
-        padding: 28px 32px;
-      }
-      .detail-empty {
-        height: 100%; display: flex; align-items: center; justify-content: center;
-        flex-direction: column; gap: 10px; text-align: center;
-        color: var(--muted); font-size: 13px;
-      }
-      .detail-empty .empty-art { opacity: .55; margin-bottom: 6px; }
-      .detail-empty h3 { margin: 0; color: var(--fg-dim); font-size: 17px; font-weight: 600; letter-spacing: -.005em; }
-      .detail-empty .kbd-hint { display: inline-flex; gap: 4px; align-items: center; color: var(--muted-2); font-size: 11px; margin-top: 6px; }
-      .detail-empty .kbd-hint kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; color: var(--fg-dim); }
-      .detail h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-      .detail .sub-title { color: var(--muted); font-size: 12px; margin-bottom: 24px; }
-      .fields { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-      .field {
-        display: grid; grid-template-columns: 100px 1fr auto;
-        gap: 12px; align-items: center;
-        padding: 12px 16px;
-        border-bottom: 1px solid var(--line);
-      }
-      .field:last-child { border-bottom: none; }
-      .field .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-      .field .value {
-        font-size: 13px; color: var(--fg);
-        word-break: break-all;
-        cursor: pointer;
-        padding: 4px 6px; margin: -4px -6px;
-        border-radius: 6px;
-      }
-      .field .value:hover { background: var(--panel-3); }
-      .field .value.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-      .field .value.empty { color: var(--muted-2); cursor: default; }
-      .field .value.empty:hover { background: transparent; }
-      .field .value.link { color: var(--accent-2); }
-      .field .actions { display: inline-flex; gap: 4px; }
-      .toast {
-        position: fixed; bottom: 24px; left: 50%;
-        transform: translateX(-50%) translateY(12px);
-        background: var(--panel); border: 1px solid var(--line); color: var(--fg);
-        padding: 9px 14px; border-radius: 10px;
-        font-size: 12px; opacity: 0; pointer-events: none;
-        transition: opacity .22s ease, transform .22s cubic-bezier(.2,.7,.2,1);
-        box-shadow: var(--shadow-toast);
-        display: inline-flex; align-items: center; gap: 8px;
-      }
-      .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-      .toast.err { border-color: var(--danger); color: var(--danger); }
-      .toast.ok { border-color: var(--ok); color: var(--ok); }
-      .toast .ico { width: 14px; height: 14px; flex-shrink: 0; }
-
-      /* 스크롤바 톤 정리 */
-      ::-webkit-scrollbar { width: 10px; height: 10px; }
-      ::-webkit-scrollbar-track { background: transparent; }
-      ::-webkit-scrollbar-thumb { background: var(--panel-3); border-radius: 6px; border: 2px solid var(--bg); }
-      ::-webkit-scrollbar-thumb:hover { background: var(--line-2); }
-
-      /* 사이드바 active li 트랜지션 */
-      .nav li { transition: background-color .12s ease, color .12s ease, transform .08s ease; }
-      .nav li:active { transform: scale(.985); }
-
-      /* 강도 바 부드럽게 */
-      .bar > span { transition: width .25s cubic-bezier(.2,.7,.2,1), background .15s ease; }
-
-      .meta-grid { margin-top: 18px; color: var(--muted); font-size: 12px; }
-      .meta-grid div { padding: 4px 0; }
-      /* 건강 검진 대시보드 */
-      .health h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-      .health .lead { color: var(--muted); font-size: 12px; margin: 0 0 22px; }
-      .stat-grid {
-        display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
-        margin-bottom: 22px;
-      }
-      .stat {
-        background: var(--panel); border: 1px solid var(--line);
-        border-radius: 12px; padding: 14px 16px;
-      }
-      .stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-      .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; color: var(--fg); }
-      .stat .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
-      .stat.ok .value { color: var(--ok); }
-      .stat.warn .value { color: var(--warn); }
-      .stat.danger .value { color: var(--danger); }
-      .health-section {
-        background: var(--panel); border: 1px solid var(--line);
-        border-radius: 12px; padding: 16px; margin-bottom: 14px;
-      }
-      .health-section h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: 8px; }
-      .health-section h3 .chip { font-size: 11px; background: var(--panel-3); color: var(--muted); padding: 2px 8px; border-radius: 999px; font-weight: 500; }
-      .health-section h3.warn::before { content: "⚠"; color: var(--warn); }
-      .health-section h3.danger::before { content: "⚠"; color: var(--danger); }
-      .health-row {
-        display: flex; align-items: center; gap: 10px;
-        padding: 7px 4px; border-radius: 6px; cursor: pointer;
-        color: var(--fg-dim); font-size: 13px;
-      }
-      .health-row:hover { background: var(--panel-2); color: var(--fg); }
-      .health-row .meta { margin-left: auto; color: var(--muted); font-size: 11px; }
-      .health-empty { color: var(--muted); font-size: 12px; padding: 6px 4px; }
-      .reused-group {
-        background: var(--panel-2); border: 1px solid var(--line);
-        border-radius: 8px; padding: 8px 10px; margin-bottom: 8px;
-      }
-      .reused-group .gh { color: var(--warn); font-size: 11px; margin-bottom: 4px; font-weight: 600; }
-
-      /* 노트 카드 */
-      .notes-card {
-        background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-        padding: 14px 16px;
-      }
-      .notes-card textarea {
-        width: 100%; min-height: 80px; resize: vertical;
-        background: var(--panel-2); border: 1px solid var(--line);
-        color: var(--fg); border-radius: 7px; padding: 10px 12px;
-        font: inherit; font-size: 13px; line-height: 1.5;
-      }
-      .notes-card .row {
-        display: flex; align-items: center; justify-content: flex-end;
-        gap: 8px; margin-top: 8px;
-      }
-      .notes-card .saved-hint { color: var(--muted-2); font-size: 11px; margin-right: auto; }
-
-      /* TOTP 카드 */
-      .totp-card {
-        background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-        padding: 14px 16px;
-      }
-      .totp-row {
-        display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center;
-      }
-      .totp-code {
-        font-family: ui-monospace, "SF Mono", Menlo, monospace;
-        font-size: 26px; font-weight: 700;
-        letter-spacing: .12em; color: var(--gold);
-      }
-      .totp-meta { color: var(--muted); font-size: 11px; margin-top: 4px; }
-      .totp-ring {
-        width: 36px; height: 36px; border-radius: 50%;
-        background: conic-gradient(var(--gold) calc(var(--pct, 100) * 1%), var(--line) 0);
-        display: grid; place-items: center;
-      }
-      .totp-ring > span {
-        width: 26px; height: 26px; border-radius: 50%;
-        background: var(--panel); display: grid; place-items: center;
-        font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
-      }
-      .totp-empty { color: var(--muted); font-size: 12px; }
-      .totp-actions { display: inline-flex; gap: 6px; }
-      .detail-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 24px; }
-      .detail-head .meta { flex: 1; }
-      .detail-head .meta h2 { margin: 0 0 4px; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-      .detail-head .meta .sub-title { color: var(--muted); font-size: 12px; }
-      .detail-head .actions { display: flex; gap: 6px; }
-      .section-h { margin: 26px 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: 10px; }
-      .versions { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-      .version {
-        display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center;
-        padding: 11px 16px;
-        border-bottom: 1px solid var(--line);
-      }
-      .version:last-child { border-bottom: none; }
-      .version .v-tag { font-weight: 700; font-size: 12px; color: var(--fg); min-width: 32px; }
-      .version .v-meta { color: var(--muted); font-size: 12px; }
-      .version .v-reason { color: var(--fg-dim); font-size: 12px; margin-top: 1px; }
-      .version.current { background: rgba(79,140,255,.06); }
-      .badge-cur {
-        display: inline-block; margin-left: 6px;
-        background: var(--accent); color: white; font-size: 10px;
-        padding: 1px 6px; border-radius: 4px; vertical-align: middle;
-      }
-
-      /* ===== Modal ===== */
-      .backdrop {
-        position: fixed; inset: 0;
-        background: rgba(0,0,0,.55);
-        display: grid; place-items: center;
-        z-index: 50;
-        opacity: 0; pointer-events: none;
-        transition: opacity .18s ease;
-      }
-      [data-theme="light"] .backdrop { background: rgba(15, 23, 42, .35); }
-      .backdrop.show { opacity: 1; pointer-events: auto; }
-      .modal {
-        width: 520px; max-width: calc(100% - 40px);
-        max-height: calc(100vh - 80px);
-        overflow-y: auto;
-        background: var(--panel); border: 1px solid var(--line);
-        border-radius: 14px; box-shadow: var(--shadow-modal);
-        padding: 24px;
-        transform: translateY(8px) scale(.985);
-        opacity: 0;
-        transition: transform .22s cubic-bezier(.2,.7,.2,1), opacity .18s ease;
-      }
-      .backdrop.show .modal { transform: none; opacity: 1; }
-      .modal h3 { margin: 0 0 16px; font-size: 17px; font-weight: 700; }
-      .modal label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; font-weight: 500; }
-      .modal input { width: 100%; }
-      .modal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-      .modal .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-      .modal .strength { margin-top: 6px; }
-
-      /* ===== Strength bar ===== */
-      .strength { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
-      .bar { width: 100px; height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
-      .bar > span { display: block; height: 100%; width: 0; transition: width .15s, background .15s; }
-      .s0 .bar > span { background: var(--danger); width: 20%; }
-      .s1 .bar > span { background: var(--danger); width: 40%; }
-      .s2 .bar > span { background: var(--warn); width: 60%; }
-      .s3 .bar > span { background: var(--ok); width: 80%; }
-      .s4 .bar > span { background: var(--ok); width: 100%; }
-
-      /* ===== Generator panel ===== */
-      .gen { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 8px; }
-      .gen .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-      .gen .tabs button { padding: 5px 11px; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
-      .gen .tabs button.active { background: var(--accent); color: white; border-color: var(--accent); }
-      .gen .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; align-items: center; }
-      .gen .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); }
-      .gen .check input { width: auto; }
-      .gen label { display: block; font-size: 11px; color: var(--muted); margin: 0 0 4px; }
-      .gen input[type="range"] { width: 100%; padding: 0; }
-      .gen .candidate {
-        display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center;
-        padding: 8px; border-bottom: 1px solid var(--line);
-      }
-      .gen .candidate:last-child { border-bottom: none; }
-      .gen .candidate .pw { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
-      .gen .candidate .apply { padding: 4px 10px; font-size: 11px; }
-    </style>
-  </head>
-
-  <body>
-    <!-- ===== Shared SVG defs (brand mark) ===== -->
-    <svg width="0" height="0" style="position:absolute; pointer-events:none" aria-hidden="true">
-      <defs>
-        <linearGradient id="bpw-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#f06060"/>
-          <stop offset="55%" stop-color="#c02430"/>
-          <stop offset="100%" stop-color="#600e18"/>
-        </linearGradient>
-        <radialGradient id="bpw-glow" cx="0.5" cy="0.14" r="0.7">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
-          <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-        </radialGradient>
-        <linearGradient id="bpw-door" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#424650"/>
-          <stop offset="100%" stop-color="#1e2128"/>
-        </linearGradient>
-        <linearGradient id="bpw-gold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#f5c860"/>
-          <stop offset="100%" stop-color="#b48224"/>
-        </linearGradient>
-        <linearGradient id="bpw-chrome" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#c8ccd6"/>
-          <stop offset="100%" stop-color="#5e626e"/>
-        </linearGradient>
-        <symbol id="boxpassword-mark" viewBox="0 0 32 32">
-          <rect width="32" height="32" rx="7.2" fill="url(#bpw-grad)"/>
-          <rect width="32" height="32" rx="7.2" fill="url(#bpw-glow)"/>
-          <!-- Vault door -->
-          <rect x="8.5" y="7.5" width="15" height="18" rx="2.4" fill="url(#bpw-door)"/>
-          <rect x="9.4" y="8.4" width="13.2" height="16.2" rx="1.8" fill="none" stroke="#6e7280" stroke-width="0.25" opacity="0.55"/>
-          <!-- Corner bolts -->
-          <circle cx="10.4" cy="9.4" r="0.55" fill="#e0e2e8"/>
-          <circle cx="21.6" cy="9.4" r="0.55" fill="#e0e2e8"/>
-          <circle cx="10.4" cy="23.6" r="0.55" fill="#e0e2e8"/>
-          <circle cx="21.6" cy="23.6" r="0.55" fill="#e0e2e8"/>
-          <!-- Dial outer ring + tick (12시 표시만) -->
-          <circle cx="16" cy="14.6" r="4" fill="#242830"/>
-          <line x1="16" y1="10.8" x2="16" y2="11.4" stroke="#e0e2e8" stroke-width="0.3" stroke-linecap="round"/>
-          <line x1="16" y1="17.8" x2="16" y2="18.4" stroke="#e0e2e8" stroke-width="0.3" stroke-linecap="round"/>
-          <line x1="12.2" y1="14.6" x2="12.8" y2="14.6" stroke="#e0e2e8" stroke-width="0.3" stroke-linecap="round"/>
-          <line x1="19.2" y1="14.6" x2="19.8" y2="14.6" stroke="#e0e2e8" stroke-width="0.3" stroke-linecap="round"/>
-          <!-- Gold accent disc + hub -->
-          <circle cx="16" cy="14.6" r="2.6" fill="url(#bpw-gold)"/>
-          <circle cx="16" cy="14.6" r="0.7" fill="#fafafa"/>
-          <circle cx="16" cy="14.6" r="0.3" fill="#242830"/>
-          <!-- Indicator notch (gold triangle at top of dial) -->
-          <polygon points="16,10.6 15.45,11.4 16.55,11.4" fill="#f5c860"/>
-          <!-- Handle bar -->
-          <rect x="13" y="22.2" width="6" height="1.4" rx="0.7" fill="url(#bpw-chrome)"/>
-          <circle cx="16" cy="22.9" r="0.55" fill="#fafafa"/>
-        </symbol>
-      </defs>
-    </svg>
-
-    <!-- ===== Setup (first run) ===== -->
-    <section class="centered hidden" id="view-setup">
-      <div class="auth-card">
-        <div class="auth-art" aria-hidden="true">
-          <svg width="80" height="80"><use href="#boxpassword-mark"/></svg>
-        </div>
-        <h1>BoxPassword를 시작합니다</h1>
-        <p class="lead">마스터 비밀번호로 Vault가 봉인됩니다. 분실하면 복구할 수 없습니다.</p>
-        <label for="setup-pw">마스터 비밀번호 (8자 이상)</label>
-        <input id="setup-pw" type="password" autocomplete="new-password" />
-        <label for="setup-pw2">한 번 더 입력</label>
-        <input id="setup-pw2" type="password" autocomplete="new-password" />
-        <div class="msg" id="setup-msg"></div>
-        <div class="btn-row"><button class="btn-primary" id="setup-btn">Vault 만들기</button></div>
-      </div>
-    </section>
-
-    <!-- ===== Locked ===== -->
-    <section class="centered hidden" id="view-error">
-      <div class="auth-card">
-        <div class="auth-art" aria-hidden="true">
-          <svg width="64" height="64"><use href="#boxpassword-mark"/></svg>
-        </div>
-        <h1>Vault 를 열 수 없습니다</h1>
-        <p class="lead" id="error-text"></p>
-        <p class="lead" style="font-size: 12px">파일: <code id="error-path"></code></p>
-        <p class="lead" style="font-size: 12px">파일은 그대로 두었습니다. 최신 버전으로 업데이트하거나, 백업 파일로 복구할 수 있습니다(현재 파일은 <code>.bak</code> 으로 보존).</p>
-        <div class="btn-row" style="gap: 8px">
-          <button class="btn-ghost" id="error-update">업데이트 확인</button>
-          <button class="btn-primary" id="error-restore">백업에서 복구…</button>
+<!-- ================================================================ 시작(첫 실행) -->
+<section class="bp-view" id="view-setup" hidden>
+  <div class="ag-auth">
+    <aside class="ag-auth__brand">
+      <div><span class="ag-auth__logo-box"><i class="ph-duotone ph-vault"></i></span><div class="ag-auth__name">BoxPassword <span class="ag-auth__version" data-bp-version></span></div></div>
+      <div>
+        <h1 class="ag-auth__headline">비밀번호는 <em>내 컴퓨터 안에만</em></h1>
+        <p class="ag-auth__sub">서버도 계정도 없이, 마스터 비밀번호로 봉인한 파일 하나에 모든 항목을 보관합니다.</p>
+        <div class="ag-auth__features">
+          <div class="ag-auth__feature"><i class="ph ph-lock-key"></i>Argon2id + AES-256-GCM 필드별 봉인</div>
+          <div class="ag-auth__feature"><i class="ph ph-clock-counter-clockwise"></i>비밀번호 변경 이력과 복원</div>
+          <div class="ag-auth__feature"><i class="ph ph-clipboard-text"></i>복사 후 자동 삭제 · 클립보드 기록 제외</div>
         </div>
       </div>
-    </section>
-
-    <section class="centered hidden" id="view-locked">
-      <div class="auth-card">
-        <div class="auth-art" aria-hidden="true">
-          <svg width="64" height="64"><use href="#boxpassword-mark"/></svg>
+      <div><div class="ag-auth__copyright">로컬 전용 · 외부 통신은 업데이트 확인뿐</div></div>
+    </aside>
+    <main class="ag-auth__panel">
+      <form class="ag-auth__card" id="setup-form" autocomplete="off">
+        <div class="ag-auth__mobile-head"><span class="ag-brand-mark"><i class="ph-duotone ph-vault"></i></span><h2>BoxPassword</h2></div>
+        <div>
+          <h2 class="ag-auth__title">새 Vault 만들기</h2>
+          <p class="ag-auth__desc">마스터 비밀번호로 Vault 를 봉인합니다. 잊으면 복구할 수 없으니 따로 보관해 두세요.</p>
         </div>
-        <h1>잠금 해제</h1>
-        <p class="lead">마스터 비밀번호를 입력해 잠금을 해제하세요.</p>
-        <label for="lock-pw">마스터 비밀번호</label>
-        <input id="lock-pw" type="password" autocomplete="current-password" />
-        <div class="msg" id="lock-msg"></div>
-        <div class="btn-row"><button class="btn-primary" id="lock-btn">잠금 해제</button></div>
-      </div>
-    </section>
+        <div class="ag-stack">
+          <div class="ag-field">
+            <label class="ag-label" for="setup-pw">마스터 비밀번호 <span class="ag-req">*</span></label>
+            <input class="ag-input ag-input--lg" id="setup-pw" type="password" autocomplete="new-password" />
+            <div class="bp-strength" id="setup-strength" hidden>
+              <div class="ag-progress ag-progress--sm"><div class="ag-progress__bar bp-bar"></div></div>
+              <span class="bp-strength__label"></span>
+            </div>
+            <span class="ag-hint">8자 이상. 단어 4~5개를 이은 문장형을 권장합니다.</span>
+          </div>
+          <div class="ag-field">
+            <label class="ag-label" for="setup-pw2">한 번 더 입력 <span class="ag-req">*</span></label>
+            <input class="ag-input ag-input--lg" id="setup-pw2" type="password" autocomplete="new-password" />
+          </div>
+          <p class="ag-field__error" id="setup-msg" role="alert" hidden></p>
+          <button class="ag-btn ag-btn--primary ag-btn--lg ag-btn--block" id="setup-btn" type="submit">Vault 만들기</button>
+        </div>
+        <div class="ag-alert ag-alert--warn">
+          <i class="ph ph-warning"></i>
+          <div>마스터 비밀번호에는 복구 경로가 없습니다.</div>
+        </div>
+      </form>
+    </main>
+  </div>
+</section>
 
-    <!-- ===== Unlocked (main) ===== -->
-    <section class="shell hidden" id="view-unlocked">
-      <header class="topbar">
-        <div class="brand"><svg class="logo" aria-hidden="true"><use href="#boxpassword-mark"/></svg> BoxPassword</div>
-        <span class="meta" id="badge"></span>
-        <div class="spacer"></div>
-        <span class="clipboard-pill" id="cb-pill" title="클립보드에 비밀이 있습니다">
-          <span class="ring" id="cb-ring" style="--pct: 100"></span>
-          <span id="cb-text">30s</span>
-          <button id="cb-clear" title="즉시 비우기">비우기</button>
+<!-- ================================================================ 잠금 -->
+<section class="bp-view" id="view-locked" hidden>
+  <div class="ag-auth">
+    <aside class="ag-auth__brand">
+      <div><span class="ag-auth__logo-box"><i class="ph-duotone ph-vault"></i></span><div class="ag-auth__name">BoxPassword <span class="ag-auth__version" data-bp-version></span></div></div>
+      <div>
+        <h1 class="ag-auth__headline">Vault 가 <em>잠겨 있습니다</em></h1>
+        <p class="ag-auth__sub">마스터 비밀번호로 잠금을 해제하세요. 비밀값은 잠금 해제된 동안에만 메모리에 머뭅니다.</p>
+      </div>
+      <div><div class="ag-auth__status"><span class="ag-auth__status-dot"></span><b>잠김</b><i>·</i><span id="lock-path">-</span></div></div>
+    </aside>
+    <main class="ag-auth__panel">
+      <form class="ag-auth__card" id="lock-form" autocomplete="off">
+        <div class="ag-auth__mobile-head"><span class="ag-brand-mark"><i class="ph-duotone ph-vault"></i></span><h2>BoxPassword</h2></div>
+        <div>
+          <h2 class="ag-auth__title">잠금 해제</h2>
+          <p class="ag-auth__desc">마스터 비밀번호를 입력하세요.</p>
+        </div>
+        <div class="ag-stack">
+          <div class="ag-field">
+            <label class="ag-label" for="lock-pw">마스터 비밀번호</label>
+            <input class="ag-input ag-input--lg" id="lock-pw" type="password" autocomplete="current-password" autofocus />
+          </div>
+          <p class="ag-field__error" id="lock-msg" role="alert" hidden></p>
+          <button class="ag-btn ag-btn--primary ag-btn--lg ag-btn--block" id="lock-btn" type="submit"><i class="ph ph-lock-open"></i>잠금 해제</button>
+        </div>
+        <p class="ag-text-xs ag-text-3 ag-text-center"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd> 빠른 검색은 잠금 해제 후 사용할 수 있습니다</p>
+      </form>
+    </main>
+  </div>
+</section>
+
+<!-- ================================================================ 열기 실패 -->
+<section class="bp-view" id="view-error" hidden>
+  <div class="ag-auth">
+    <aside class="ag-auth__brand">
+      <div><span class="ag-auth__logo-box"><i class="ph-duotone ph-vault"></i></span><div class="ag-auth__name">BoxPassword <span class="ag-auth__version" data-bp-version></span></div></div>
+      <div><h1 class="ag-auth__headline">Vault 를 <em>열 수 없습니다</em></h1>
+        <p class="ag-auth__sub">파일은 그대로 두었습니다. 앱을 업데이트하거나 백업에서 복구할 수 있습니다.</p></div>
+      <div></div>
+    </aside>
+    <main class="ag-auth__panel">
+      <div class="ag-auth__card">
+        <div class="ag-empty ag-empty--error">
+          <span class="ag-empty__icon"><i class="ph ph-warning-circle"></i></span>
+          <div class="ag-empty__title">Vault 를 열 수 없습니다</div>
+          <p id="error-text"></p>
+          <p class="ag-text-xs ag-text-3 ag-mono" id="error-path"></p>
+          <div class="ag-empty__actions">
+            <button class="ag-btn ag-btn--primary" id="error-update"><i class="ph ph-arrows-clockwise"></i>업데이트 확인</button>
+            <button class="ag-btn ag-btn--outline" id="error-restore"><i class="ph ph-upload-simple"></i>백업에서 복구…</button>
+          </div>
+        </div>
+        <p class="ag-hint">복구하면 현재 파일은 <code>.bak</code> 으로 보존됩니다.</p>
+      </div>
+    </main>
+  </div>
+</section>
+
+<!-- ================================================================ 메인 -->
+<section class="bp-view" id="view-unlocked" hidden>
+  <div class="ag-app ag-app--dual" id="app">
+
+    <!-- 사이드바 -->
+    <aside class="ag-sidebar" aria-label="보관함">
+      <div class="ag-sidebar__head">
+        <span class="ag-topbar__brand"><span class="ag-brand-mark"><i class="ph-duotone ph-vault"></i></span><span class="ag-topbar__brand-text">BoxPassword<small data-bp-version></small></span></span>
+      </div>
+      <div class="ag-sidebar__nav">
+        <nav class="ag-sidebar__group" aria-label="보관함">
+          <div class="ag-sidebar__label">보관함</div>
+          <button class="ag-sidebar__item is-active" data-filter="all" data-tip="모든 항목"><i class="ph ph-squares-four"></i><span>모든 항목</span><span class="ag-badge ag-badge--count" id="count-all">0</span></button>
+          <button class="ag-sidebar__item" data-filter="favorites" data-tip="즐겨찾기"><i class="ph ph-star"></i><span>즐겨찾기</span><span class="ag-badge ag-badge--count" id="count-fav">0</span></button>
+          <button class="ag-sidebar__item" data-filter="recent" data-tip="최근 수정"><i class="ph ph-clock"></i><span>최근 수정</span></button>
+          <button class="ag-sidebar__item" data-filter="rotation" data-tip="변경 필요"><i class="ph ph-calendar-check"></i><span>변경 필요</span><span class="ag-badge ag-badge--count ag-badge--warn" id="count-rotation" hidden>0</span></button>
+          <button class="ag-sidebar__item" data-view="trash" data-tip="휴지통"><i class="ph ph-trash"></i><span>휴지통</span><span class="ag-badge ag-badge--count" id="count-trash" hidden>0</span></button>
+        </nav>
+        <nav class="ag-sidebar__group" aria-label="그룹">
+          <div class="ag-sidebar__label">그룹</div>
+          <div id="groups-nav"></div>
+          <button class="ag-sidebar__item" id="group-mgr-btn" data-tip="그룹 관리"><i class="ph ph-folder-simple-plus"></i><span>그룹 관리</span></button>
+        </nav>
+        <nav class="ag-sidebar__group" aria-label="도구">
+          <div class="ag-sidebar__label">도구</div>
+          <button class="ag-sidebar__item" data-view="health" data-tip="건강 검진"><i class="ph ph-heartbeat"></i><span>건강 검진</span></button>
+          <button class="ag-sidebar__item" id="csv-btn" data-tip="CSV 가져오기"><i class="ph ph-file-csv"></i><span>CSV 가져오기</span></button>
+          <button class="ag-sidebar__item" id="backup-btn" data-tip="백업 내보내기"><i class="ph ph-download-simple"></i><span>백업 내보내기</span></button>
+          <button class="ag-sidebar__item" id="restore-btn" data-tip="백업 복구"><i class="ph ph-upload-simple"></i><span>백업 복구</span></button>
+        </nav>
+      </div>
+      <div class="ag-sidebar__panel">
+        <div class="ag-sidebar__panel__head"><span>Vault</span><span class="ag-row ag-gap-2"><span class="ag-dot ag-dot--good"></span>잠금 해제</span></div>
+        <div class="ag-text-xs ag-text-3 ag-truncate" id="vault-path-side" title="">-</div>
+      </div>
+    </aside>
+
+    <!-- 상단 바 -->
+    <header class="ag-topbar">
+      <div class="ag-input-group ag-topbar__search">
+        <i class="ph ph-magnifying-glass"></i>
+        <input class="ag-input ag-input--pill" id="search" placeholder="제목 · 사용자명 · URL 검색" autocomplete="off" aria-label="검색" />
+        <span class="ag-input-group__end"><kbd>⌘F</kbd></span>
+      </div>
+      <div class="ag-topbar__actions">
+        <span class="ag-session" id="cb-pill" hidden title="클립보드에 비밀값이 있습니다 — 시간이 지나면 자동으로 비웁니다">
+          <i class="ph ph-clipboard-text"></i><span id="cb-text">30s</span>
+          <button class="ag-btn ag-btn--ghost ag-btn--sm" id="cb-clear" type="button">비우기</button>
         </span>
-        <span class="pill" id="autolock-pill" title="자동 잠금까지 남은 시간" style="margin-right: 6px; -webkit-app-region: no-drag">
-          <span class="dot"></span>
-          <span id="autolock-text">--:--</span>
-        </span>
-        <button class="btn-ghost" id="theme-btn" title="테마 전환 (auto / light / dark)" style="-webkit-app-region: no-drag; padding: 6px 8px">
-          <svg class="icon-sm" id="theme-icon-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          <svg class="icon-sm hidden" id="theme-icon-light" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-          <svg class="icon-sm hidden" id="theme-icon-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
+        <span class="ag-session" id="autolock-pill" hidden title="자동 잠금까지 남은 시간"><i class="ph ph-timer"></i><span id="autolock-text">--:--</span></span>
+        <button class="ag-btn ag-btn--primary" id="new-btn" type="button"><i class="ph ph-plus"></i>새 항목</button>
+        <button class="ag-btn ag-btn--icon ag-btn--outline" id="theme-btn" type="button" aria-label="테마 전환">
+          <i class="ph ph-monitor" id="theme-icon-auto"></i><i class="ph ph-sun" id="theme-icon-light" hidden></i><i class="ph ph-moon" id="theme-icon-dark" hidden></i>
         </button>
-        <button class="btn-ghost" id="lock-now-btn" title="잠금 (⌘L)">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-          <span style="margin-left:6px">잠그기</span>
-        </button>
-      </header>
-
-      <aside class="sidebar">
-        <div class="sidebar-main">
-        <div class="sec">Library</div>
-        <ul class="nav">
-          <li class="active" data-filter="all">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 7h18M3 12h18M3 17h18"/></svg>
-            전체
-            <span class="count" id="count-all">0</span>
-          </li>
-          <li data-filter="favorites">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            즐겨찾기
-            <span class="count" id="count-fav">0</span>
-          </li>
-          <li data-filter="recent">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            최근
-          </li>
-        </ul>
-
-        <div class="sec" style="margin-top: 18px; display: flex; align-items: center; justify-content: space-between; padding-right: 4px">
-          <span>그룹</span>
-          <button class="btn-tiny" id="group-mgr-btn" title="그룹 관리">관리</button>
-        </div>
-        <ul class="nav" id="groups-nav">
-          <li class="empty-li">아직 없음</li>
-        </ul>
-
-        <div class="sec" style="margin-top: 18px">Vault</div>
-        <ul class="nav">
-          <li id="backup-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            백업 내보내기
-          </li>
-          <li id="restore-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            백업 복구
-          </li>
-          <li id="csv-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 13h6M9 17h6"/></svg>
-            CSV 가져오기
-          </li>
-          <li id="health-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
-            건강 검진
-          </li>
-          <li id="trash-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-            휴지통
-            <span class="count" id="count-trash"></span>
-          </li>
-          <li id="settings-btn">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.61.24 1.05.83 1.05 1.51H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            설정
-          </li>
-        </ul>
-
-        </div>
-
-        <div class="sidebar-foot">
-          <div class="vault-card">
-            <div class="status unlocked" id="vault-status-pill">
-              <span class="dot"></span>
-              <span id="vault-status-text">잠금 해제</span>
-            </div>
-            <div class="meta">
-              <span><span id="vault-count">0</span>개 항목</span>
-              <span class="sep">·</span>
-              <span id="vault-fav-count">0</span>
-              <span style="color: var(--muted-2)">★</span>
-            </div>
-            <div class="path" id="vault-path-side">-</div>
-          </div>
-        </div>
-      </aside>
-
-      <section class="list">
-        <div class="list-head">
-          <input class="search" id="search" placeholder="검색 (⌘F)" />
-          <select id="sort" title="정렬" style="background: var(--panel-2); border: 1px solid var(--line); color: var(--fg-dim); padding: 6px 8px; border-radius: 7px; font: inherit; font-size: 12px">
-            <option value="title">제목순</option>
-            <option value="updated">최근 수정</option>
-            <option value="favorite">즐겨찾기 우선</option>
-          </select>
-          <button class="btn-ghost" id="new-btn" title="새 항목 (⌘N)">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
-        </div>
-        <div class="list-scroll" id="entries"></div>
-      </section>
-
-      <section class="detail" id="detail">
-        <div class="detail-empty" id="detail-empty">
-          <div class="empty-art">
-            <svg viewBox="0 0 96 96" width="84" height="84" fill="none" stroke="currentColor" stroke-width="1.5">
-              <rect x="18" y="42" width="60" height="42" rx="6" stroke="currentColor"/>
-              <path d="M30 42v-10a18 18 0 0 1 36 0v10" stroke="currentColor"/>
-              <circle cx="48" cy="60" r="4" stroke="currentColor"/>
-              <path d="M48 64v6" stroke="currentColor"/>
-            </svg>
-          </div>
-          <h3>항목을 선택해 주세요</h3>
-          <div>왼쪽에서 항목을 고르거나 새로 추가합니다.</div>
-          <div class="kbd-hint"><kbd>⌘N</kbd> 새 항목 · <kbd>⌘F</kbd> 검색 · <kbd>⌘L</kbd> 잠금</div>
-        </div>
-        <div id="detail-content" class="hidden"></div>
-        <div id="health-content" class="health hidden"></div>
-        <div id="trash-content" class="health hidden"></div>
-      </section>
-    </section>
-
-    <!-- ===== New entry modal ===== -->
-    <div class="backdrop" id="modal-new">
-      <div class="modal">
-        <h3>새 항목 추가</h3>
-        <label>제목 *</label>
-        <input id="m-title" placeholder="예: GitHub" />
-        <div class="row">
-          <div>
-            <label>사용자명</label>
-            <input id="m-username" placeholder="andy" />
-          </div>
-          <div>
-            <label>URL</label>
-            <input id="m-url" placeholder="https://github.com" />
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label>그룹</label>
-            <select id="m-group" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit"></select>
-          </div>
-          <div>
-            <label>변경 주기</label>
-            <select id="m-rotation" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-              <option value="">사용 안 함</option>
-              <option value="30">30일</option>
-              <option value="60">60일</option>
-              <option value="90" selected>90일</option>
-              <option value="180">180일</option>
-              <option value="365">1년</option>
-            </select>
-          </div>
-        </div>
-
-        <label>패스워드 *</label>
-        <input id="m-secret" type="password" autocomplete="new-password" />
-        <div id="m-strength" class="strength s0 hidden" style="margin-top: 6px">
-          <div class="bar"><span></span></div>
-          <span id="m-strength-label">매우 약함</span>
-        </div>
-
-        <label>메모</label>
-        <textarea id="m-notes" rows="2" placeholder="(선택) 자유 메모"
-          style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); border-radius: 7px; padding: 10px 12px; font: inherit; font-size: 13px; resize: vertical"></textarea>
-
-        <details style="margin-top: 12px">
-          <summary style="cursor: pointer; color: var(--muted); font-size: 12px">🎲 패스워드 생성기</summary>
-          <div class="gen">
-            <div class="tabs">
-              <button type="button" id="tab-random" class="active">Random</button>
-              <button type="button" id="tab-passphrase">Passphrase</button>
-            </div>
-            <div id="random-controls">
-              <div class="grid">
-                <div>
-                  <label>길이: <span id="gen-length-val">20</span></label>
-                  <input type="range" id="gen-length" min="8" max="64" value="20" />
-                </div>
-                <div>
-                  <label>연속 제한: <span id="gen-repeat-val">2</span></label>
-                  <input type="range" id="gen-repeat" min="0" max="5" value="2" />
-                </div>
-                <label class="check"><input type="checkbox" id="gen-lower" checked /> 소문자</label>
-                <label class="check"><input type="checkbox" id="gen-upper" checked /> 대문자</label>
-                <label class="check"><input type="checkbox" id="gen-digit" checked /> 숫자</label>
-                <label class="check"><input type="checkbox" id="gen-symbol" checked /> 기호</label>
-                <label class="check"><input type="checkbox" id="gen-each" checked /> 각 클래스 최소 1자</label>
-                <label class="check"><input type="checkbox" id="gen-readable" checked /> 가독성</label>
-              </div>
-            </div>
-            <div id="passphrase-controls" class="hidden">
-              <div class="grid">
-                <div>
-                  <label>단어 수: <span id="gen-words-val">6</span></label>
-                  <input type="range" id="gen-words" min="2" max="12" value="6" />
-                </div>
-                <div>
-                  <label>구분자</label>
-                  <input id="gen-sep" value="-" />
-                </div>
-                <label class="check"><input type="checkbox" id="gen-cap" checked /> 첫 글자 대문자</label>
-              </div>
-            </div>
-            <div style="margin-top: 10px">
-              <button type="button" class="btn-ghost" id="gen-btn">5개 후보 생성</button>
-            </div>
-            <div id="candidates" style="margin-top: 6px"></div>
-          </div>
-        </details>
-
-        <div class="msg" id="m-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="m-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="m-save">저장</button>
-        </div>
+        <button class="ag-btn ag-btn--icon ag-btn--outline" id="settings-btn" type="button" aria-label="설정" data-tip="설정"><i class="ph ph-gear"></i></button>
+        <button class="ag-btn ag-btn--outline" id="lock-now-btn" type="button"><i class="ph ph-lock"></i>잠그기</button>
       </div>
-    </div>
+    </header>
 
-    <!-- ===== Change password modal ===== -->
-    <div class="backdrop" id="modal-change">
-      <div class="modal">
-        <h3>패스워드 변경</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px">
-          이전 값은 자동으로 버전 이력에 보관됩니다.
-        </p>
-        <label>새 패스워드 *</label>
-        <input id="cp-secret" type="password" autocomplete="new-password" />
-        <div id="cp-strength" class="strength s0 hidden" style="margin-top: 6px">
-          <div class="bar"><span></span></div>
-          <span id="cp-strength-label">매우 약함</span>
-        </div>
-        <details style="margin-top: 12px">
-          <summary style="cursor: pointer; color: var(--muted); font-size: 12px">🎲 빠른 생성</summary>
-          <div class="gen">
-            <label>길이: <span id="cp-len-val">20</span></label>
-            <input type="range" id="cp-len" min="8" max="64" value="20" />
-            <div style="margin-top: 10px">
-              <button type="button" class="btn-ghost" id="cp-gen-btn">5개 후보 생성</button>
-            </div>
-            <div id="cp-candidates" style="margin-top: 6px"></div>
-          </div>
-        </details>
-        <label>변경 사유 (선택)</label>
-        <input id="cp-reason" placeholder="예: 정기 변경" />
-        <div class="msg" id="cp-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="cp-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="cp-save">변경</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Master password change modal ===== -->
-    <div class="backdrop" id="modal-master">
-      <div class="modal" style="max-width: 460px">
-        <h3>마스터 비밀번호 변경</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px">
-          새 비밀번호로 vault key 가 재봉인됩니다. 기존 비밀번호는 더 이상 잠금 해제에 사용할 수 없습니다.
-        </p>
-        <label>현재 비밀번호</label>
-        <input id="mp-old" type="password" autocomplete="current-password" />
-        <label>새 비밀번호 (8자 이상)</label>
-        <input id="mp-new" type="password" autocomplete="new-password" />
-        <div id="mp-strength" class="strength s0 hidden" style="margin-top: 6px">
-          <div class="bar"><span></span></div>
-          <span id="mp-strength-label">매우 약함</span>
-        </div>
-        <label>새 비밀번호 확인</label>
-        <input id="mp-new2" type="password" autocomplete="new-password" />
-        <div class="msg" id="mp-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="mp-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="mp-save">변경</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== TOTP setup modal ===== -->
-    <div class="backdrop" id="modal-totp">
-      <div class="modal" style="max-width: 460px">
-        <h3>2단계 인증 (TOTP) 설정</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px">
-          사이트에서 받은 <code>otpauth://</code> URL 또는 base32 시크릿을 입력하세요.
-          알고리즘 SHA-1 / 30초 / 6자리만 지원합니다.
-        </p>
-        <textarea id="totp-input" rows="3"
-          placeholder="otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&issuer=Example
-또는: JBSWY3DPEHPK3PXP"
-          style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); border-radius: 7px; padding: 10px 12px; font: inherit; font-family: ui-monospace, Menlo, monospace; font-size: 12px; resize: vertical"></textarea>
-        <div class="msg" id="totp-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="totp-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="totp-save">저장</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Groups manage modal ===== -->
-    <div class="backdrop" id="modal-groups">
-      <div class="modal" style="max-width: 480px">
-        <h3>그룹 관리</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px">
-          항목을 카테고리로 묶을 수 있습니다. 그룹을 삭제해도 항목은 미분류로 이동하며 사라지지 않습니다.
-        </p>
-        <div id="g-list"></div>
-
-        <label style="margin-top: 14px">새 그룹</label>
-        <input id="g-name" placeholder="예: 업무 · 은행 · 가족" />
-        <div class="palette" id="g-palette"></div>
-        <div class="msg" id="g-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="g-cancel">닫기</button>
-          <button class="btn-primary" style="width: auto" id="g-add">추가</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Settings modal ===== -->
-    <div class="backdrop" id="modal-settings">
-      <div class="modal" style="max-width: 460px">
-        <h3>설정</h3>
-        <label>자동 잠금 시간</label>
-        <select id="set-autolock" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-          <option value="60000">1분 후</option>
-          <option value="300000" selected>5분 후</option>
-          <option value="900000">15분 후</option>
-          <option value="1800000">30분 후</option>
-          <option value="3600000">1시간 후</option>
-          <option value="0">사용 안 함</option>
+    <!-- 목록 -->
+    <aside class="ag-pane" aria-label="항목 목록">
+      <div class="ag-pane__head">
+        <h3 id="pane-title">모든 항목</h3>
+        <span class="ag-badge ag-badge--sm" id="pane-count">0</span>
+        <select class="ag-select ag-select--sm ag-select--inline" id="sort" aria-label="정렬">
+          <option value="title">이름순</option>
+          <option value="updated">최근 수정순</option>
+          <option value="favorite">즐겨찾기 먼저</option>
         </select>
-        <div style="color: var(--muted); font-size: 11px; margin-top: 6px">마우스·키 입력이 없으면 지정 시간 뒤에 Vault가 자동 잠금됩니다.</div>
+      </div>
+      <div class="ag-pane__body" id="entries"></div>
+      <div class="ag-pane__foot" id="pane-foot">-</div>
+    </aside>
 
-        <label style="margin-top: 16px">OS 자격 증명 저장소 자동 잠금 해제</label>
-        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-keychain" style="width: auto" />
-            <label for="set-keychain" style="margin: 0; color: var(--fg); font-size: 12px">Vault key 를 운영체제 보안 저장소에 보관 — 마스터 비번 없이 트레이/Quick Search 사용</label>
-          </div>
-          <div style="color: var(--muted); font-size: 11px">
-            macOS → Keychain (Touch ID 가능) · Windows → Credential Manager · Linux → Secret Service.
-            저장소는 OS별로 따로 관리되며, 끄면 즉시 항목이 삭제됩니다. 보안 모델은 OS 로그인 인증에 위임됩니다.
-          </div>
+    <!-- 본문 -->
+    <main class="ag-main" id="main">
+      <div class="bp-detail" id="detail-empty">
+        <div class="ag-empty">
+          <span class="ag-empty__icon"><i class="ph ph-key"></i></span>
+          <div class="ag-empty__title" id="empty-title">항목을 선택하세요</div>
+          <p id="empty-desc">왼쪽 목록에서 항목을 고르거나 새로 추가합니다.</p>
+          <div class="ag-empty__actions"><button class="ag-btn ag-btn--primary ag-btn--sm" id="empty-new" type="button"><i class="ph ph-plus"></i>새 항목</button></div>
+          <p class="ag-text-xs ag-text-3"><kbd>⌘N</kbd> 새 항목 · <kbd>⌘F</kbd> 검색 · <kbd>⌘L</kbd> 잠그기 · <kbd>⌘⇧K</kbd> 빠른 검색</p>
         </div>
+      </div>
+      <div class="bp-detail ag-stack ag-stack--lg" id="detail-content" hidden></div>
+      <div class="bp-detail ag-stack ag-stack--lg" id="health-content" hidden></div>
+      <div class="bp-detail ag-stack ag-stack--lg" id="trash-content" hidden></div>
+    </main>
+  </div>
+</section>
 
-        <label style="margin-top: 16px">창 포커스 / 시스템 슬립</label>
-        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-lockonblur" style="width: auto" />
-            <label for="set-lockonblur" style="margin: 0; color: var(--fg); font-size: 12px">다른 앱으로 포커스가 이동하면 즉시 잠금</label>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-locksleep" style="width: auto" />
-            <label for="set-locksleep" style="margin: 0; color: var(--fg); font-size: 12px">시스템이 슬립에서 깨어나면 즉시 잠금</label>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-notify" style="width: auto" />
-            <label for="set-notify" style="margin: 0; color: var(--fg); font-size: 12px">자동 잠금/클립보드/변경 주기 알림 표시</label>
-          </div>
+<!-- ================================================================ 모달: 새 항목 -->
+<dialog class="ag-modal ag-modal--lg" id="modal-new" aria-labelledby="m-head">
+  <form class="ag-modal__panel" id="m-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="m-head">새 항목</h3><p class="ag-text-sm ag-text-3">비밀번호 · 메모는 봉인되어 저장됩니다.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-form-grid ag-form-grid--2">
+      <div class="ag-field ag-field--full"><label class="ag-label" for="m-title">이름 <span class="ag-req">*</span></label><input class="ag-input" id="m-title" placeholder="예: GitHub" /></div>
+      <div class="ag-field"><label class="ag-label" for="m-username">사용자명</label><input class="ag-input" id="m-username" placeholder="andy@example.com" /></div>
+      <div class="ag-field"><label class="ag-label" for="m-url">웹사이트</label><input class="ag-input" id="m-url" placeholder="https://github.com" /></div>
+      <div class="ag-field ag-field--full">
+        <label class="ag-label" for="m-secret">비밀번호 <span class="ag-req">*</span></label>
+        <div class="bp-field-row">
+          <input class="ag-input ag-input--mono" id="m-secret" type="password" autocomplete="new-password" />
+          <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" id="m-reveal" aria-label="보기" aria-pressed="false"><i class="ph ph-eye"></i></button>
+          <button class="ag-btn ag-btn--outline" type="button" id="m-gen-quick"><i class="ph ph-dice-five"></i>생성</button>
         </div>
+        <div class="bp-strength" id="m-strength" hidden><div class="ag-progress ag-progress--sm"><div class="ag-progress__bar bp-bar"></div></div><span class="bp-strength__label"></span></div>
+      </div>
+      <div class="ag-field"><label class="ag-label" for="m-group">그룹</label><select class="ag-select" id="m-group"></select></div>
+      <div class="ag-field"><label class="ag-label" for="m-rotation">변경 주기</label>
+        <select class="ag-select" id="m-rotation">
+          <option value="">사용 안 함</option><option value="30">30일</option><option value="60">60일</option>
+          <option value="90" selected>90일</option><option value="180">180일</option><option value="365">1년</option>
+        </select></div>
+      <div class="ag-field ag-field--full"><label class="ag-label" for="m-notes">메모</label><textarea class="ag-textarea" id="m-notes" rows="2" placeholder="선택 — 봉인되어 저장됩니다"></textarea></div>
+    </div>
 
-        <label style="margin-top: 16px">클립보드 자동 비우기</label>
-        <select id="set-clipboard" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-          <option value="5000">5초</option>
-          <option value="10000">10초</option>
-          <option value="20000">20초</option>
-          <option value="30000" selected>30초</option>
-          <option value="60000">60초</option>
-          <option value="120000">2분</option>
-        </select>
-        <div style="color: var(--muted); font-size: 11px; margin-top: 6px">
-          복사 직후 BoxPassword 메모리엔 SHA-256 해시만 남고 평문은 즉시 폐기됩니다.
-          타이머 만료 시 클립보드 내용이 그대로면 비웁니다(사용자가 다른 것을 복사했다면 건드리지 않습니다).
+    <div class="ag-accordion">
+    <details class="ag-accordion__item" id="gen-box">
+      <summary><i class="ph ph-sliders-horizontal"></i>생성기 옵션<i class="ph ph-caret-down ag-ml-auto"></i></summary>
+      <div class="ag-accordion__body ag-stack">
+        <div class="ag-segmented ag-segmented--sm" role="radiogroup" aria-label="생성 방식">
+          <button type="button" class="ag-segmented__item is-active" id="tab-random">무작위</button>
+          <button type="button" class="ag-segmented__item" id="tab-passphrase">패스프레이즈</button>
         </div>
+        <div class="ag-form-grid ag-form-grid--2" id="random-controls">
+          <div class="ag-field"><label class="ag-label" for="gen-length">길이 <span class="ag-text-3" id="gen-length-val">20</span></label><input class="ag-input" type="range" id="gen-length" min="8" max="64" value="20" /></div>
+          <div class="ag-field"><label class="ag-label" for="gen-repeat">같은 문자 연속 최대 <span class="ag-text-3" id="gen-repeat-val">2</span></label><input class="ag-input" type="range" id="gen-repeat" min="0" max="5" value="2" /></div>
+          <div class="ag-field ag-field--full"><div class="ag-cluster">
+            <label class="ag-check"><input type="checkbox" id="gen-lower" checked />소문자</label>
+            <label class="ag-check"><input type="checkbox" id="gen-upper" checked />대문자</label>
+            <label class="ag-check"><input type="checkbox" id="gen-digit" checked />숫자</label>
+            <label class="ag-check"><input type="checkbox" id="gen-symbol" checked />기호</label>
+            <label class="ag-check"><input type="checkbox" id="gen-each" checked />종류마다 1자 이상</label>
+            <label class="ag-check"><input type="checkbox" id="gen-readable" checked />헷갈리는 문자 제외</label>
+          </div></div>
+        </div>
+        <div class="ag-form-grid ag-form-grid--2" id="passphrase-controls" hidden>
+          <div class="ag-field"><label class="ag-label" for="gen-words">단어 수 <span class="ag-text-3" id="gen-words-val">6</span></label><input class="ag-input" type="range" id="gen-words" min="2" max="12" value="6" /></div>
+          <div class="ag-field"><label class="ag-label" for="gen-sep">구분자</label><input class="ag-input ag-input--mono" id="gen-sep" value="-" maxlength="3" /></div>
+          <div class="ag-field ag-field--full"><label class="ag-check"><input type="checkbox" id="gen-cap" checked />단어 첫 글자 대문자</label></div>
+        </div>
+        <div><button type="button" class="ag-btn ag-btn--outline ag-btn--sm" id="gen-btn"><i class="ph ph-shuffle"></i>후보 5개 만들기</button></div>
+        <div class="ag-list" id="candidates"></div>
+      </div>
+    </details>
+    </div>
 
-        <label style="margin-top: 16px">자동 백업</label>
-        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-backup-auto" style="width: auto" />
-            <label for="set-backup-auto" style="margin: 0; color: var(--fg); font-size: 12px">잠금 해제 상태에서 정해진 주기마다 백업 파일을 만듭니다</label>
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-            <select id="set-backup-interval" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-              <option value="1">매일</option>
-              <option value="3">3일마다</option>
-              <option value="7">7일마다</option>
-              <option value="14">14일마다</option>
-              <option value="30">30일마다</option>
+    <p class="ag-field__error" id="m-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="m-save">저장</button></div>
+  </form>
+</dialog>
+
+<!-- ================================================================ 모달: 비밀번호 변경 -->
+<dialog class="ag-modal" id="modal-change" aria-labelledby="cp-head">
+  <form class="ag-modal__panel" id="cp-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="cp-head">비밀번호 변경</h3><p class="ag-text-sm ag-text-3" id="cp-sub">이전 값은 이력에 남습니다.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-field">
+      <label class="ag-label" for="cp-secret">새 비밀번호 <span class="ag-req">*</span></label>
+      <div class="bp-field-row">
+        <input class="ag-input ag-input--mono" id="cp-secret" type="password" autocomplete="new-password" />
+        <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" id="cp-reveal" aria-label="보기" aria-pressed="false"><i class="ph ph-eye"></i></button>
+      </div>
+      <div class="bp-strength" id="cp-strength" hidden><div class="ag-progress ag-progress--sm"><div class="ag-progress__bar bp-bar"></div></div><span class="bp-strength__label"></span></div>
+    </div>
+    <div class="ag-field">
+      <label class="ag-label" for="cp-len">생성 길이 <span class="ag-text-3" id="cp-len-val">20</span></label>
+      <div class="bp-field-row"><input class="ag-input" type="range" id="cp-len" min="8" max="64" value="20" /><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" id="cp-gen-btn"><i class="ph ph-shuffle"></i>후보 만들기</button></div>
+    </div>
+    <div class="ag-list" id="cp-candidates"></div>
+    <div class="ag-field"><label class="ag-label" for="cp-reason">변경 사유</label><input class="ag-input" id="cp-reason" placeholder="선택 — 예: 정기 변경" /></div>
+    <p class="ag-field__error" id="cp-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="cp-save">변경</button></div>
+  </form>
+</dialog>
+
+<!-- ================================================================ 모달: 마스터 비밀번호 변경 -->
+<dialog class="ag-modal" id="modal-master" aria-labelledby="mp-head">
+  <form class="ag-modal__panel" id="mp-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="mp-head">마스터 비밀번호 변경</h3><p class="ag-text-sm ag-text-3">vault key 를 새 비밀번호로 다시 봉인합니다.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-field"><label class="ag-label" for="mp-old">현재 비밀번호</label><input class="ag-input" id="mp-old" type="password" autocomplete="current-password" /></div>
+    <div class="ag-field"><label class="ag-label" for="mp-new">새 비밀번호</label><input class="ag-input" id="mp-new" type="password" autocomplete="new-password" />
+      <div class="bp-strength" id="mp-strength" hidden><div class="ag-progress ag-progress--sm"><div class="ag-progress__bar bp-bar"></div></div><span class="bp-strength__label"></span></div>
+      <span class="ag-hint">8자 이상</span></div>
+    <div class="ag-field"><label class="ag-label" for="mp-new2">새 비밀번호 확인</label><input class="ag-input" id="mp-new2" type="password" autocomplete="new-password" /></div>
+    <div class="ag-alert ag-alert--info"><i class="ph ph-info"></i><div>이전에 복사해 둔 <code>vault.db</code> · 백업은 옛 비밀번호로 계속 열립니다. 변경 뒤 백업을 새로 만들어 두세요.</div></div>
+    <p class="ag-field__error" id="mp-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="mp-save">변경</button></div>
+  </form>
+</dialog>
+
+<!-- ================================================================ 모달: TOTP -->
+<dialog class="ag-modal" id="modal-totp" aria-labelledby="totp-head">
+  <form class="ag-modal__panel" id="totp-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="totp-head">2단계 인증 (TOTP)</h3><p class="ag-text-sm ag-text-3">사이트가 보여 준 설정 키를 붙여 넣으세요.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-field">
+      <label class="ag-label" for="totp-input"><code>otpauth://</code> URL 또는 base32 시크릿</label>
+      <textarea class="ag-textarea ag-input--mono" id="totp-input" rows="3" placeholder="otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&amp;issuer=Example"></textarea>
+      <span class="ag-hint">SHA-1 · SHA-256 · SHA-512, 주기 1~3600초, 6~10자리를 지원합니다.</span>
+    </div>
+    <p class="ag-field__error" id="totp-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="totp-save">저장</button></div>
+  </form>
+</dialog>
+
+<!-- ================================================================ 모달: 그룹 관리 -->
+<dialog class="ag-modal" id="modal-groups" aria-labelledby="g-head">
+  <div class="ag-modal__panel">
+    <div class="ag-modal__head"><div><h3 id="g-head">그룹 관리</h3><p class="ag-text-sm ag-text-3">그룹을 지워도 항목은 사라지지 않고 미분류로 옮겨집니다.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-list" id="g-list"></div>
+    <form class="ag-stack" id="g-form" autocomplete="off">
+      <div class="ag-field"><label class="ag-label" for="g-name">새 그룹</label>
+        <div class="bp-field-row"><input class="ag-input" id="g-name" placeholder="예: 업무 · 금융 · 가족" /><button class="ag-btn ag-btn--primary" type="submit" id="g-add"><i class="ph ph-plus"></i>추가</button></div></div>
+      <div class="bp-swatches" id="g-palette" role="radiogroup" aria-label="그룹 색"></div>
+      <p class="ag-field__error" id="g-msg" role="alert" hidden></p>
+    </form>
+  </div>
+</dialog>
+
+<!-- ================================================================ 모달: 설정 -->
+<dialog class="ag-modal ag-modal--lg" id="modal-settings" aria-labelledby="set-head">
+  <div class="ag-modal__panel" data-ag-tabs>
+    <div class="ag-modal__head"><div><h3 id="set-head">설정</h3><p class="ag-text-sm ag-text-3">바꾸는 즉시 저장됩니다.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-tabs" role="tablist">
+      <button class="ag-tabs__item is-active" role="tab" aria-selected="true" data-ag-tab="security"><i class="ph ph-shield-check"></i>보안</button>
+      <button class="ag-tabs__item" role="tab" aria-selected="false" data-ag-tab="backup"><i class="ph ph-hard-drives"></i>백업 · 데이터</button>
+      <button class="ag-tabs__item" role="tab" aria-selected="false" data-ag-tab="general"><i class="ph ph-sliders-horizontal"></i>일반</button>
+      <button class="ag-tabs__item" role="tab" aria-selected="false" data-ag-tab="about"><i class="ph ph-info"></i>정보 · 업데이트</button>
+    </div>
+
+    <div class="bp-settings-body">
+      <div class="ag-stack ag-stack--lg" data-ag-panel="security">
+        <div class="ag-form-grid ag-form-grid--2">
+          <div class="ag-field"><label class="ag-label" for="set-autolock">자동 잠금</label>
+            <select class="ag-select" id="set-autolock">
+              <option value="60000">1분 동안 사용하지 않으면</option><option value="300000">5분 동안 사용하지 않으면</option>
+              <option value="900000">15분 동안 사용하지 않으면</option><option value="1800000">30분 동안 사용하지 않으면</option>
+              <option value="3600000">1시간 동안 사용하지 않으면</option><option value="0">사용 안 함</option>
+            </select></div>
+          <div class="ag-field"><label class="ag-label" for="set-clipboard">클립보드 자동 비우기</label>
+            <select class="ag-select" id="set-clipboard">
+              <option value="5000">5초 뒤</option><option value="10000">10초 뒤</option><option value="20000">20초 뒤</option>
+              <option value="30000">30초 뒤</option><option value="60000">1분 뒤</option><option value="120000">2분 뒤</option>
             </select>
-            <select id="set-backup-keep" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-              <option value="3">최근 3개 보관</option>
-              <option value="5">최근 5개 보관</option>
-              <option value="8">최근 8개 보관</option>
-              <option value="15">최근 15개 보관</option>
-              <option value="30">최근 30개 보관</option>
-            </select>
-          </div>
-          <div style="color: var(--muted); font-size: 11px; word-break: break-all">폴더: <code id="set-backup-dir">-</code></div>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap">
-            <button class="btn-tiny" id="set-backup-pick">폴더 변경…</button>
-            <button class="btn-tiny" id="set-backup-reset">기본 폴더</button>
-            <button class="btn-tiny" id="set-backup-open">폴더 열기</button>
-            <button class="btn-tiny" id="set-backup-now">지금 백업</button>
-          </div>
-          <div style="color: var(--muted); font-size: 11px">
-            마지막 백업: <span id="set-backup-last">없음</span>.
-            파일 전체가 봉인되며 <b>백업한 시점의 마스터 비밀번호</b>로 「백업 복구」에서 엽니다. 클라우드 동기화 폴더를 고르면 다른 기기 분실에도 대비할 수 있습니다.
-          </div>
+            <span class="ag-hint">그 사이 다른 것을 복사했다면 건드리지 않습니다.</span></div>
         </div>
-
-        <label style="margin-top: 16px">휴지통 보관 기간</label>
-        <select id="set-trash-days" style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 8px 10px; border-radius: 7px; font: inherit">
-          <option value="7">7일</option>
-          <option value="30">30일</option>
-          <option value="90">90일</option>
-          <option value="365">1년</option>
-        </select>
-        <div style="color: var(--muted); font-size: 11px; margin-top: 6px">지운 항목은 이 기간 동안 휴지통에 남아 복원할 수 있고, 지나면 잠금 해제 때 영구 삭제됩니다.</div>
-
-        <label style="margin-top: 16px">업데이트</label>
-        <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px">
-          <div style="display: flex; align-items: center; gap: 8px">
-            <input type="checkbox" id="set-update-auto" style="width: auto" />
-            <label for="set-update-auto" style="margin: 0; color: var(--fg); font-size: 12px">새 버전을 자동으로 확인 (시작 후 · 하루 한 번)</label>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px">
-            <span style="color: var(--muted); font-size: 11px; flex: 1">현재 <span id="set-version">-</span> · <span id="set-update-state">확인 전</span></span>
-            <button class="btn-tiny" id="set-update-check">지금 확인</button>
-          </div>
-          <div style="color: var(--muted); font-size: 11px">확인할 때 GitHub(github.com)에 접속합니다 — BoxPassword 가 외부와 통신하는 유일한 경우입니다. Vault 내용은 보내지 않습니다.</div>
+        <div class="ag-stack">
+          <label class="ag-switch"><input type="checkbox" id="set-locksleep" />시스템이 잠자기에서 깨어나면 잠그기</label>
+          <label class="ag-switch"><input type="checkbox" id="set-lockonblur" />다른 앱으로 전환하면 바로 잠그기</label>
         </div>
-
-        <div class="msg" id="set-msg"></div>
-        <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line)">
-          <button class="btn-ghost" id="set-change-master" style="width: 100%">마스터 비밀번호 변경…</button>
-        </div>
-        <div class="footer">
-          <button class="btn-primary" style="width: auto" id="set-close">닫기</button>
+        <section class="ag-card ag-card--sm">
+          <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--3"><i class="ph ph-fingerprint"></i></span><h2 class="ag-card__title">OS 자격 증명 저장소로 자동 잠금 해제</h2></div><label class="ag-switch"><input type="checkbox" id="set-keychain" aria-label="자동 잠금 해제" /></label></div>
+          <p class="ag-text-sm ag-text-2">vault key 를 macOS 키체인 · Windows 자격 증명 관리자에 보관해 시작할 때 자동으로 엽니다.</p>
+          <div class="ag-alert ag-alert--warn"><i class="ph ph-warning"></i><div>켜 두면 잠금은 화면만 가리고, 트레이 · 빠른 검색으로는 계속 복사할 수 있습니다. 자리를 비울 때 꺼내지지 않아야 한다면 끄세요.</div></div>
+        </section>
+        <div class="ag-cluster ag-cluster--between">
+          <div><div class="ag-fw-600">마스터 비밀번호</div><div class="ag-text-sm ag-text-3">vault key 를 새 비밀번호로 다시 봉인합니다.</div></div>
+          <button class="ag-btn ag-btn--outline" type="button" id="set-change-master"><i class="ph ph-key"></i>변경…</button>
         </div>
       </div>
-    </div>
 
-    <!-- ===== CSV import modal ===== -->
-    <div class="backdrop" id="modal-csv">
-      <div class="modal" style="max-width: 560px">
-        <h3>CSV 가져오기</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px">
-          1Password / Bitwarden / Chrome 등에서 export한 CSV 내용을 그대로 붙여 넣으세요.
-          헤더에서 <code>name/title</code>, <code>username</code>, <code>password</code>, <code>url</code>,
-          <code>notes</code>, <code>folder</code>, <code>totp</code> 등을 자동 인식합니다.
-          folder 열의 값은 그룹으로 자동 생성됩니다.
-        </p>
-        <textarea id="csv-input" rows="10"
-          placeholder="name,username,password,url,folder,notes&#10;GitHub,andy,p@ss,https://github.com,Work,personal access token"
-          style="width: 100%; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); border-radius: 7px; padding: 10px 12px; font: inherit; font-family: ui-monospace, Menlo, monospace; font-size: 12px; resize: vertical"></textarea>
-        <div class="msg" id="csv-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="csv-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="csv-go">가져오기</button>
-        </div>
+      <div class="ag-stack ag-stack--lg" data-ag-panel="backup" hidden>
+        <section class="ag-card ag-card--sm">
+          <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--good"><i class="ph ph-floppy-disk"></i></span><div><h2 class="ag-card__title">자동 백업</h2><p class="ag-card__subtitle">마지막 백업 <span id="set-backup-last">없음</span></p></div></div><label class="ag-switch"><input type="checkbox" id="set-backup-auto" aria-label="자동 백업" /></label></div>
+          <div class="ag-form-grid ag-form-grid--2">
+            <div class="ag-field"><label class="ag-label" for="set-backup-interval">주기</label>
+              <select class="ag-select" id="set-backup-interval"><option value="1">매일</option><option value="3">3일마다</option><option value="7">7일마다</option><option value="14">14일마다</option><option value="30">30일마다</option></select></div>
+            <div class="ag-field"><label class="ag-label" for="set-backup-keep">보관</label>
+              <select class="ag-select" id="set-backup-keep"><option value="3">최근 3개</option><option value="5">최근 5개</option><option value="8">최근 8개</option><option value="15">최근 15개</option><option value="30">최근 30개</option></select></div>
+            <div class="ag-field ag-field--full"><span class="ag-label">폴더</span>
+              <div class="bp-field-row"><input class="ag-input ag-input--mono" id="set-backup-dir" readonly aria-label="백업 폴더" /><button class="ag-btn ag-btn--outline" type="button" id="set-backup-pick">변경…</button><button class="ag-btn ag-btn--icon ag-btn--outline" type="button" id="set-backup-open" aria-label="폴더 열기" data-tip="폴더 열기"><i class="ph ph-arrow-square-out"></i></button></div>
+              <div class="ag-cluster"><button class="ag-btn ag-btn--ghost ag-btn--sm" type="button" id="set-backup-reset">기본 폴더로</button></div>
+            </div>
+          </div>
+          <div class="ag-card__foot"><span class="ag-hint">파일 전체가 봉인되며, 백업한 시점의 마스터 비밀번호로 엽니다.</span><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" id="set-backup-now"><i class="ph ph-floppy-disk"></i>지금 백업</button></div>
+        </section>
+        <div class="ag-field"><label class="ag-label" for="set-trash-days">휴지통 보관 기간</label>
+          <select class="ag-select" id="set-trash-days"><option value="7">7일</option><option value="30">30일</option><option value="90">90일</option><option value="365">1년</option></select>
+          <span class="ag-hint">지나면 잠금 해제 때 영구 삭제됩니다.</span></div>
+      </div>
+
+      <div class="ag-stack ag-stack--lg" data-ag-panel="general" hidden>
+        <div class="ag-field"><span class="ag-label">테마</span>
+          <div class="ag-segmented" role="radiogroup" aria-label="테마" id="set-theme">
+            <button type="button" class="ag-segmented__item" data-theme-pref="auto"><i class="ph ph-monitor"></i>시스템</button>
+            <button type="button" class="ag-segmented__item" data-theme-pref="light"><i class="ph ph-sun"></i>라이트</button>
+            <button type="button" class="ag-segmented__item" data-theme-pref="dark"><i class="ph ph-moon"></i>다크</button>
+          </div></div>
+        <label class="ag-switch"><input type="checkbox" id="set-notify" />시스템 알림 — 자동 잠금 · 클립보드 · 변경 주기 · 업데이트</label>
+      </div>
+
+      <div class="ag-stack ag-stack--lg" data-ag-panel="about" hidden>
+        <dl class="ag-kv">
+          <dt>버전</dt><dd><span id="set-version">-</span> · <span id="set-update-state" class="ag-text-3">확인 전</span></dd>
+          <dt>Vault 파일</dt><dd class="ag-mono ag-text-sm" id="set-vault-path">-</dd>
+          <dt>디자인</dt><dd class="ag-text-sm">Argus CSS Framework <span id="set-ag-version">2.0.6</span> · Phosphor Icons</dd>
+        </dl>
+        <label class="ag-switch"><input type="checkbox" id="set-update-auto" />새 버전 자동 확인 — 시작 후 · 하루 한 번</label>
+        <div class="ag-cluster"><button class="ag-btn ag-btn--outline" type="button" id="set-update-check"><i class="ph ph-arrows-clockwise"></i>지금 확인</button></div>
+        <p class="ag-hint">확인할 때 github.com 에 접속합니다. BoxPassword 가 외부와 통신하는 유일한 경우이며 Vault 내용은 보내지 않습니다.</p>
       </div>
     </div>
+    <p class="ag-text-sm" id="set-msg" role="status"></p>
+  </div>
+</dialog>
 
-    <!-- ===== Backup password confirm modal ===== -->
-    <div class="backdrop" id="modal-backup">
-      <div class="modal">
-        <h3 id="bk-title">백업 내보내기</h3>
-        <p style="color: var(--muted); font-size: 12px; margin: 0 0 14px" id="bk-desc">
-          마스터 비밀번호로 봉인된 <code>.bpvault</code> 파일을 만듭니다. 비밀번호 외에는 어떤 정보도 평문으로 노출되지 않습니다.
-        </p>
-        <label>마스터 비밀번호 확인</label>
-        <input id="bk-pw" type="password" autocomplete="current-password" />
-        <div class="msg" id="bk-msg"></div>
-        <div class="footer">
-          <button class="btn-ghost" id="bk-cancel">취소</button>
-          <button class="btn-primary" style="width: auto" id="bk-go">계속</button>
-        </div>
-      </div>
+<!-- ================================================================ 모달: CSV -->
+<dialog class="ag-modal ag-modal--lg" id="modal-csv" aria-labelledby="csv-head">
+  <form class="ag-modal__panel" id="csv-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="csv-head">CSV 가져오기</h3><p class="ag-text-sm ag-text-3">1Password · Bitwarden · Chrome · Safari 에서 내보낸 CSV 를 붙여 넣으세요.</p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-field">
+      <label class="ag-label" for="csv-input">CSV 내용</label>
+      <textarea class="ag-code" id="csv-input" rows="10" placeholder="name,username,password,url,folder,notes&#10;GitHub,andy,p@ss,https://github.com,Work,personal access token"></textarea>
+      <span class="ag-hint">머리글에서 name · username · password · url · notes · folder · totp 를 알아봅니다. folder 는 그룹이 되고, 같은 이름 · 사용자명 · URL 은 중복으로 건너뜁니다.</span>
     </div>
+    <div class="ag-alert ag-alert--warn"><i class="ph ph-warning"></i><div>가져온 뒤 원본 CSV 파일을 지우세요 — 비밀번호가 평문으로 들어 있습니다.</div></div>
+    <p class="ag-field__error" id="csv-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="csv-go"><i class="ph ph-upload-simple"></i>가져오기</button></div>
+  </form>
+</dialog>
 
-    <!-- ===== Generic info / confirm dialog ===== -->
-    <div class="backdrop" id="modal-dialog" style="z-index: 70">
-      <div class="modal" style="max-width: 460px">
-        <h3 id="dialog-title">제목</h3>
-        <div id="dialog-body" style="color: var(--fg-dim); font-size: 13px"></div>
-        <div class="footer" id="dialog-footer"></div>
-      </div>
-    </div>
+<!-- ================================================================ 모달: 백업 내보내기 / 복구 -->
+<dialog class="ag-modal" id="modal-backup" aria-labelledby="bk-title">
+  <form class="ag-modal__panel" id="bk-form" autocomplete="off">
+    <div class="ag-modal__head"><div><h3 id="bk-title">백업 내보내기</h3><p class="ag-text-sm ag-text-3" id="bk-desc"></p></div><button class="ag-btn ag-btn--icon ag-btn--ghost" type="button" data-bp-close aria-label="닫기"><i class="ph ph-x"></i></button></div>
+    <div class="ag-field"><label class="ag-label" for="bk-pw" id="bk-label">마스터 비밀번호</label><input class="ag-input" id="bk-pw" type="password" autocomplete="current-password" /></div>
+    <div class="ag-alert ag-alert--info" id="bk-note" hidden><i class="ph ph-info"></i><div>자동 백업 · 업데이트 전 백업은 <b>그 백업을 만든 시점의 마스터 비밀번호</b>로 엽니다. 현재 Vault 파일은 <code>.bak</code> 으로 보존됩니다.</div></div>
+    <p class="ag-field__error" id="bk-msg" role="alert" hidden></p>
+    <div class="ag-modal__foot"><button class="ag-btn ag-btn--ghost" type="button" data-bp-close>취소</button><button class="ag-btn ag-btn--primary" type="submit" id="bk-go">계속</button></div>
+  </form>
+</dialog>
 
-    <div class="toast" id="toast"></div>
+<!-- ================================================================ 모달: 확인 · 입력 (공용) -->
+<dialog class="ag-modal" id="modal-dialog" aria-labelledby="dialog-title">
+  <div class="ag-modal__panel">
+    <div class="ag-modal__head"><h3 id="dialog-title">제목</h3></div>
+    <div class="ag-stack" id="dialog-body"></div>
+    <div class="ag-modal__foot" id="dialog-footer"></div>
+  </div>
+</dialog>
 
-    <script src="js/app.js"></script>
-  </body>
+<script src="vendor/argus.js"></script>
+<script src="js/app.js"></script>
+</body>
 </html>

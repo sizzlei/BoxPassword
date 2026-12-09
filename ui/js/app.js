@@ -1,1008 +1,926 @@
-// ============================================================ helpers
+// BoxPassword 메인 창 — Argus CSS Framework 마크업(ui/index.html)을 그린다.
+// 규칙: innerHTML 로 그리는 값은 모두 esc() 를 거친다. style="" 속성은 쓰지 않는다(CSP) —
+// 동적 색 · 진행률은 CSSOM(el.style.setProperty)으로 CSS 변수를 넣는다.
+
+// ============================================================ 기본 도구
 const $ = (id) => document.getElementById(id);
 const tauri = window.__TAURI__?.core;
 const invoke = (cmd, args) => {
   if (!tauri) return Promise.reject(new Error("Tauri 컨텍스트 없음 (브라우저로 직접 연 경우입니다)"));
   return tauri.invoke(cmd, args);
 };
-const escapeHtml = (s) => String(s ?? "")
-  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-
-let toastTimer = null;
+const esc = (s) => String(s ?? "")
+  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+const KIND = { ok: "good", err: "crit", warn: "warn", info: "info" };
 function toast(text, kind) {
-  const el = $("toast");
-  el.textContent = text;
-  el.className = "toast show " + (kind || "");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  if (window.AG?.toast) AG.toast(String(text), KIND[kind] || kind || "info", kind === "err" ? 6000 : 3200);
+}
+function errOf(e) { return String(e?.message || e); }
+
+/** 동적 색 · 진행률 — data-dot / data-pct 를 CSS 변수로 옮긴다(CSSOM 이라 CSP 와 무관). */
+function paint(root) {
+  (root || document).querySelectorAll("[data-dot]").forEach((el) => el.style.setProperty("--bp-dot", el.dataset.dot));
+  (root || document).querySelectorAll("[data-rows]").forEach((el) => el.style.setProperty("--rows", el.dataset.rows));
+  (root || document).querySelectorAll("[data-pct]").forEach((el) => {
+    if (el.classList.contains("ag-ring")) el.style.setProperty("--p", el.dataset.pct);
+    else el.style.setProperty("--bp-pct", el.dataset.pct + "%");
+  });
 }
 
-function showView(id) {
-  ["view-setup", "view-locked", "view-unlocked", "view-error"].forEach((v) => $(v).classList.toggle("hidden", v !== id));
+function showError(el, text) { el.textContent = text; el.hidden = !text; }
+function clearError(el) { el.textContent = ""; el.hidden = true; }
+
+// ---- 모달 (<dialog class="ag-modal">) ----
+function openDialog(id) {
+  const d = $(id);
+  if (d.open) return;
+  if (window.AG?.overlay) AG.overlay.open(d); else d.showModal();
+}
+function closeDialog(id) {
+  const d = typeof id === "string" ? $(id) : id;
+  if (!d?.open) return;
+  if (window.AG?.overlay) AG.overlay.close(d, "button"); else d.close();
+}
+function closeAllDialogs() { document.querySelectorAll("dialog[open]").forEach((d) => closeDialog(d)); }
+// 닫기 버튼 · 막(바깥) 클릭
+document.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-bp-close]");
+  if (c) { closeDialog(c.closest("dialog")); return; }
+  if (e.target.tagName === "DIALOG" && e.target.open) closeDialog(e.target);
+});
+
+// ---- 강도 표시 ----
+function renderStrength(box, s) {
+  if (!s) { box.hidden = true; return; }
+  const prog = box.querySelector(".ag-progress"), bar = box.querySelector(".ag-progress__bar");
+  prog.classList.remove("ag-progress--crit", "ag-progress--warn", "ag-progress--good");
+  prog.classList.add(s.score <= 1 ? "ag-progress--crit" : s.score === 2 ? "ag-progress--warn" : "ag-progress--good");
+  bar.style.setProperty("--bp-pct", `${Math.max(8, (s.score + 1) * 20)}%`);
+  box.querySelector(".bp-strength__label").textContent = s.label;
+  box.hidden = false;
+}
+function bindStrength(inputId, boxId) {
+  let t = null;
+  $(inputId).addEventListener("input", (e) => {
+    clearTimeout(t);
+    const v = e.target.value;
+    t = setTimeout(async () => {
+      if (!v) return renderStrength($(boxId), null);
+      try { renderStrength($(boxId), await invoke("estimate_strength", { password: v })); } catch (_) {}
+    }, 150);
+  });
+}
+function bindReveal(btnId, inputId) {
+  $(btnId).addEventListener("click", () => {
+    const i = $(inputId), on = i.type === "password";
+    i.type = on ? "text" : "password";
+    $(btnId).setAttribute("aria-pressed", String(on));
+    $(btnId).innerHTML = on ? '<i class="ph ph-eye-slash"></i>' : '<i class="ph ph-eye"></i>';
+  });
 }
 
-// ============================================================ state
-let entries = [];          // EntrySummary[]
-let groups = [];            // GroupRow[]
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (_) {
+    const ta = document.createElement("textarea"); ta.value = text;
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch (_) {}
+    ta.remove();
+  }
+}
+
+function fmtDate(iso, withTime = true) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "-";
+  const p = (n) => String(n).padStart(2, "0");
+  const day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return withTime ? `${day} ${p(d.getHours())}:${p(d.getMinutes())}` : day;
+}
+function fmtRelative(iso) {
+  const d = new Date(iso).getTime();
+  if (!Number.isFinite(d)) return "";
+  const diff = (Date.now() - d) / 1000;
+  if (diff < 60) return "방금";
+  if (diff < 3600) return `${Math.floor(diff / 60)}분 전`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}시간 전`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}일 전`;
+  return fmtDate(iso, false);
+}
+function initialOf(title) { return esc((title || "?").trim().charAt(0).toUpperCase() || "?"); }
+
+// ============================================================ 상태
+let entries = [];
+let groups = [];
 let selectedId = null;
 let searchQuery = "";
-let filter = "all";        // 'all' | 'favorites' | 'recent' | 'group:<id>'
-let sortMode = "title";    // 'title' | 'updated' | 'favorite'
-let viewMode = "entry";    // 'entry' | 'health' | 'trash'
-let revealed = false;       // current detail's reveal state
+let filter = "all";          // all | favorites | recent | rotation | group:<id>
+let sortMode = "title";
+let viewMode = "entry";      // entry | health | trash
+let currentEntry = null;
 let revealedValue = null;
+let trashCount = 0;
 
-const GROUP_COLORS = [
-  "#ef4444", "#f97316", "#eab308", "#22c55e",
-  "#14b8a6", "#4f8cff", "#a855f7", "#ec4899",
-];
+const GROUP_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#4f8cff", "#a855f7", "#ec4899"];
 let pickedGroupColor = GROUP_COLORS[5];
 
-// ============================================================ status
+function showView(id) {
+  ["view-setup", "view-locked", "view-unlocked", "view-error"].forEach((v) => { $(v).hidden = v !== id; });
+}
+function isUnlockedView() { return !$("view-unlocked").hidden; }
+
+// ============================================================ 상태 조회
 let rotationCheckSession = null;
 async function refreshStatus() {
   try {
     const [status, version] = await Promise.all([invoke("vault_status"), invoke("app_version")]);
-    $("badge").textContent = `v${version} · ${status.path.split("/").slice(-2).join("/")}`;
+    document.querySelectorAll("[data-bp-version]").forEach((el) => { el.textContent = `v${version}`; });
     $("vault-path-side").textContent = status.path;
-    const sp = $("vault-status-pill");
-    sp.className = "status " + (status.unlocked ? "unlocked" : "locked");
-    $("vault-status-text").textContent = !status.initialized
-      ? "미초기화" : status.unlocked ? "잠금 해제" : "잠김";
+    $("vault-path-side").title = status.path;
+    $("lock-path").textContent = status.path.split(/[\\/]/).slice(-2).join("/");
     if (status.error) {
       $("error-text").textContent = status.error;
       $("error-path").textContent = status.path;
       showView("view-error");
       rotationCheckSession = null;
-      return;
-    }
-    if (!status.initialized) { showView("view-setup"); rotationCheckSession = null; }
-    else if (!status.unlocked) { showView("view-locked"); rotationCheckSession = null; }
-    else {
+    } else if (!status.initialized) {
+      showView("view-setup"); rotationCheckSession = null;
+      setTimeout(() => $("setup-pw").focus(), 30);
+    } else if (!status.unlocked) {
+      showView("view-locked"); rotationCheckSession = null;
+      stopClipboardPill();
+      setTimeout(() => $("lock-pw").focus(), 30);
+    } else {
       showView("view-unlocked");
+      lastActivityAt = Date.now();
       await refreshList();
-      // 잠금 해제 세션마다 한 번씩 변경 주기 도래 항목 알림
+      refreshTrashCount();
       const sid = status.path + status.unlocked;
-      if (rotationCheckSession !== sid) {
-        rotationCheckSession = sid;
-        checkRotationOnce();
-      }
+      if (rotationCheckSession !== sid) { rotationCheckSession = sid; checkRotationOnce(); }
     }
-  } catch (e) { toast("상태 조회 실패: " + e, "err"); }
+  } catch (e) { toast("상태 조회 실패: " + errOf(e), "err"); }
 }
 
 function checkRotationOnce() {
   let overdue = 0, upcoming = 0;
   for (const e of entries) {
-    const s = entryRotationStatus(e);
-    if (s.kind === "overdue") overdue++;
-    else if (s.kind === "upcoming") upcoming++;
+    const s = rotationStatus(e);
+    if (s.kind === "overdue") overdue++; else if (s.kind === "upcoming") upcoming++;
   }
-  if (overdue + upcoming === 0) return;
+  if (!overdue && !upcoming) return;
   const parts = [];
   if (overdue) parts.push(`${overdue}개가 변경 기한을 지났습니다`);
-  if (upcoming) parts.push(`${upcoming}개가 곧 변경 예정`);
-  const body = parts.join(" · ");
-  toast(`🗓 ${body}`, overdue ? "err" : "ok");
-  notify("BoxPassword", body);
+  if (upcoming) parts.push(`${upcoming}개가 곧 변경 예정입니다`);
+  toast(parts.join(" · "), overdue ? "warn" : "info");
+  notify("BoxPassword", parts.join(" · "));
 }
 
-// ============================================================ list
+// ============================================================ 변경 주기
+function rotationStatus(entry) {
+  if (!entry || !entry.rotation_days) return { kind: "none" };
+  const updated = new Date(entry.updated_at).getTime();
+  if (!Number.isFinite(updated)) return { kind: "none" };
+  const remaining = entry.rotation_days - Math.floor((Date.now() - updated) / 86400000);
+  if (remaining <= 0) return { kind: "overdue", days: -remaining };
+  if (remaining <= 14) return { kind: "upcoming", days: remaining };
+  return { kind: "ok", days: remaining };
+}
+
+// ============================================================ 목록
 async function refreshList() {
   try {
     const [es, gs] = await Promise.all([invoke("list_entries"), invoke("list_groups")]);
     entries = es; groups = gs;
-  }
-  catch (e) { toast(String(e), "err"); entries = []; groups = []; }
-  renderGroupsNav();
+  } catch (e) { toast(errOf(e), "err"); entries = []; groups = []; }
+  renderSidebar();
   renderList();
 }
+async function refreshTrashCount() {
+  try { trashCount = (await invoke("list_trash")).length; } catch (_) { trashCount = 0; }
+  $("count-trash").textContent = trashCount;
+  $("count-trash").hidden = !trashCount;
+}
 
-function renderGroupsNav() {
-  const nav = $("groups-nav");
-  if (!groups.length) {
-    nav.innerHTML = `<li class="empty-li">아직 없음</li>`;
-    return;
+function filterLabel() {
+  if (filter === "favorites") return "즐겨찾기";
+  if (filter === "recent") return "최근 수정";
+  if (filter === "rotation") return "변경 필요";
+  if (filter.startsWith("group:")) {
+    const g = groups.find((x) => `group:${x.id}` === filter);
+    return g ? g.name : "그룹";
   }
-  nav.innerHTML = groups.map((g) => `
-    <li data-filter="group:${g.id}">
-      <span class="color-dot" style="background:${escapeHtml(g.color || '#888')}"></span>
-      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${escapeHtml(g.name)}</span>
-      <span class="count">${g.entry_count}</span>
-    </li>
-  `).join("");
-  // 현재 필터가 이 그룹이면 active 표시
-  if (filter && filter.startsWith("group:")) {
-    const cur = nav.querySelector(`li[data-filter="${filter}"]`);
-    if (cur) cur.classList.add("active");
-  }
+  return "모든 항목";
+}
+
+function renderSidebar() {
+  $("count-all").textContent = entries.length;
+  $("count-fav").textContent = entries.filter((e) => e.favorite).length;
+  const rot = entries.filter((e) => ["overdue", "upcoming"].includes(rotationStatus(e).kind)).length;
+  $("count-rotation").textContent = rot;
+  $("count-rotation").hidden = !rot;
+
+  $("groups-nav").innerHTML = groups.map((g) => `
+    <button class="ag-sidebar__item" data-filter="group:${g.id}" data-tip="${esc(g.name)}">
+      <i class="ph-fill ph-folder-simple bp-group-icon" data-dot="${esc(g.color || "#8a8f98")}"></i>
+      <span>${esc(g.name)}</span>
+      <span class="ag-badge ag-badge--count">${g.entry_count}</span>
+    </button>`).join("");
+  paint($("groups-nav"));
+  markSidebarActive();
+}
+
+function markSidebarActive() {
+  document.querySelectorAll(".ag-sidebar .ag-sidebar__item").forEach((n) => {
+    const on = viewMode === "entry" ? n.dataset.filter === filter : n.dataset.view === viewMode;
+    n.classList.toggle("is-active", !!on);
+    if (on) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
+  });
 }
 
 function visibleEntries() {
   let arr = entries.slice();
-
   if (filter === "favorites") arr = arr.filter((e) => e.favorite);
-  else if (filter === "recent") {
-    arr.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
-    arr = arr.slice(0, 30);
-  } else if (filter && filter.startsWith("group:")) {
+  else if (filter === "rotation") arr = arr.filter((e) => ["overdue", "upcoming"].includes(rotationStatus(e).kind));
+  else if (filter.startsWith("group:")) {
     const gid = parseInt(filter.split(":")[1], 10);
     arr = arr.filter((e) => e.group_id === gid);
   }
-
-  if (sortMode === "updated") {
+  if (filter === "recent") {
+    arr.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+    arr = arr.slice(0, 30);
+  } else if (sortMode === "updated") {
     arr.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   } else if (sortMode === "favorite") {
-    arr.sort((a, b) => {
-      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
-      return a.title.localeCompare(b.title);
-    });
-  } else if (filter !== "recent") {
+    arr.sort((a, b) => (a.favorite !== b.favorite ? (a.favorite ? -1 : 1) : a.title.localeCompare(b.title)));
+  } else {
     arr.sort((a, b) => a.title.localeCompare(b.title));
   }
-
   if (searchQuery) {
     const q = searchQuery.toLowerCase();
-    arr = arr.filter((e) =>
-      (e.title || "").toLowerCase().includes(q) ||
-      (e.username || "").toLowerCase().includes(q) ||
-      (e.url || "").toLowerCase().includes(q));
+    arr = arr.filter((e) => [e.title, e.username, e.url].some((v) => (v || "").toLowerCase().includes(q)));
   }
   return arr;
 }
 
-function setViewMode(mode) {
-  viewMode = mode;
-  const isHealth = mode === "health";
-  const isTrash = mode === "trash";
-  const panel = isHealth || isTrash;
-  $("detail-empty").classList.toggle("hidden", panel || !!selectedId);
-  $("detail-content").classList.toggle("hidden", panel || !selectedId);
-  $("health-content").classList.toggle("hidden", !isHealth);
-  $("trash-content").classList.toggle("hidden", !isTrash);
-  document.querySelectorAll(".nav li").forEach((n) => n.classList.remove("active"));
-  if (isHealth) $("health-btn")?.classList.add("active");
-  else if (isTrash) $("trash-btn")?.classList.add("active");
-  else {
-    const filterLi = document.querySelector(`.nav li[data-filter="${filter}"]`);
-    if (filterLi) filterLi.classList.add("active");
-  }
+function entryItemHtml(e) {
+  const rs = rotationStatus(e);
+  const flags = [
+    e.has_totp ? '<i class="ph ph-shield-check" title="2단계 인증"></i>' : "",
+    rs.kind === "overdue" ? '<span class="ag-dot ag-dot--crit" title="변경 기한 지남"></span>'
+      : rs.kind === "upcoming" ? '<span class="ag-dot ag-dot--warn" title="곧 변경"></span>' : "",
+    e.favorite ? '<i class="ph-fill ph-star bp-star" title="즐겨찾기"></i>' : "",
+  ].join("");
+  const avatar = e.group_color
+    ? `<span class="ag-avatar ag-avatar--sm bp-avatar" data-dot="${esc(e.group_color)}">${initialOf(e.title)}</span>`
+    : `<span class="ag-avatar ag-avatar--sm ag-avatar--neutral">${initialOf(e.title)}</span>`;
+  return `
+    <a href="#" class="ag-pane-item${e.id === selectedId && viewMode === "entry" ? " is-active" : ""}" data-id="${esc(e.id)}" data-ag-detail-open>
+      <div class="bp-item">
+        ${avatar}
+        <div class="bp-item__body">
+          <div class="bp-item__title"><span>${esc(e.title)}</span></div>
+          <div class="bp-item__sub">${esc(e.username || e.url || "사용자명 없음")}</div>
+        </div>
+        <span class="bp-item__flags">${flags}</span>
+      </div>
+    </a>`;
 }
 
 function renderList() {
   const visible = visibleEntries();
-  const totalCount = entries.length;
-  const favCount = entries.filter((e) => e.favorite).length;
-  $("count-all").textContent = totalCount;
-  $("count-fav").textContent = favCount;
-  $("vault-count").textContent = totalCount;
-  $("vault-fav-count").textContent = favCount;
+  $("pane-title").textContent = searchQuery ? `"${searchQuery}" 검색` : filterLabel();
+  $("pane-count").textContent = visible.length;
+  $("pane-foot").textContent = searchQuery || filter !== "all"
+    ? `${entries.length}개 중 ${visible.length}개 표시`
+    : `${entries.length}개 항목 · 즐겨찾기 ${entries.filter((e) => e.favorite).length}`;
   const box = $("entries");
-  box.innerHTML = "";
+
   if (!visible.length) {
-    const empty = document.createElement("div");
-    empty.className = "list-empty";
-    empty.textContent = entries.length === 0
-      ? "아직 항목이 없습니다. + 버튼으로 첫 항목을 추가해 보세요."
-      : "조건에 맞는 항목이 없습니다.";
-    box.appendChild(empty);
-    renderDetail(null);
+    box.innerHTML = entries.length === 0
+      ? `<div class="ag-empty ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-vault"></i></span><div class="ag-empty__title">아직 항목이 없습니다</div><p>첫 비밀번호를 추가하거나 CSV 로 가져오세요.</p><div class="ag-empty__actions"><button class="ag-btn ag-btn--primary ag-btn--sm" type="button" data-bp-act="new"><i class="ph ph-plus"></i>새 항목</button><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" data-bp-act="csv">CSV 가져오기</button></div></div>`
+      : `<div class="ag-empty ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-magnifying-glass"></i></span><div class="ag-empty__title">맞는 항목이 없습니다</div><p>검색어나 필터를 바꿔 보세요.</p></div>`;
+    if (viewMode === "entry") renderDetail(null);
     return;
   }
-  if (!visible.find((e) => e.id === selectedId)) selectedId = visible[0].id;
-
-  for (const e of visible) {
-    const row = document.createElement("div");
-    row.className = "item" + (e.id === selectedId ? " active" : "");
-    row.dataset.id = e.id;
-    const initial = (e.title || "?").trim().charAt(0).toUpperCase();
-    row.innerHTML = `
-      <div class="avatar">${escapeHtml(initial)}${e.favorite ? '<span class="star">★</span>' : ''}</div>
-      <div style="min-width:0">
-        <div class="title">${escapeHtml(e.title)}</div>
-        <div class="sub">${escapeHtml(e.username || e.url || "—")}</div>
-      </div>
-      <div class="hover-actions">
-        <button class="btn-icon" data-row-act="row-copy" data-row-id="${e.id}" title="패스워드 복사">${ICON_COPY}</button>
-      </div>
-    `;
-    row.addEventListener("click", (ev) => {
-      if (ev.target.closest("[data-row-act]")) return; // hover-actions에 양보
-      selectedId = e.id;
-      setViewMode("entry");
-      renderList();
-    });
-    box.appendChild(row);
-  }
-  renderDetail(visible.find((e) => e.id === selectedId) || null);
+  if (viewMode === "entry" && !visible.find((e) => e.id === selectedId)) selectedId = visible[0].id;
+  box.innerHTML = visible.map(entryItemHtml).join("");
+  paint(box);
+  if (viewMode === "entry") renderDetail(visible.find((e) => e.id === selectedId) || null);
 }
 
-// 리스트 행 hover-actions 위임 핸들러 (선택 변경 없이 동작)
-$("entries").addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-row-act]"); if (!t) return;
-  e.stopPropagation();
-  const act = t.dataset.rowAct;
-  const id = t.dataset.rowId;
-  try {
-    if (act === "row-copy") {
-      const sec = await invoke("copy_to_clipboard", { entryId: id, delayMs: prefs.clipboardMs });
-      startClipboardPill(prefs.clipboardMs);
-      toast(`복사됨 — ${sec}초 후 자동 클리어`, "ok");
-    }
-  } catch (err) { toast(String(err), "err"); }
+$("entries").addEventListener("click", (ev) => {
+  const act = ev.target.closest("[data-bp-act]");
+  if (act) { if (act.dataset.bpAct === "new") openNewModal(); else openCsvModal(); return; }
+  const item = ev.target.closest(".ag-pane-item"); if (!item) return;
+  ev.preventDefault();
+  selectEntry(item.dataset.id);
+});
+$("entries").addEventListener("dblclick", (ev) => {
+  const item = ev.target.closest(".ag-pane-item"); if (!item) return;
+  copySecret(item.dataset.id);
 });
 
-// ============================================================ 건강 검진 대시보드
-async function openHealth() {
-  selectedId = null;
-  document.querySelectorAll(".item.active").forEach((n) => n.classList.remove("active"));
-  setViewMode("health");
-  $("health-content").innerHTML = `<div class="health-empty">분석 중…</div>`;
+function selectEntry(id) {
+  selectedId = id;
+  setViewMode("entry");
+  document.querySelectorAll("#entries .ag-pane-item").forEach((n) => n.classList.toggle("is-active", n.dataset.id === id));
+  renderDetail(entries.find((e) => e.id === id) || null);
+}
+
+function setViewMode(mode) {
+  viewMode = mode;
+  $("detail-empty").hidden = true;
+  $("detail-content").hidden = mode !== "entry";
+  $("health-content").hidden = mode !== "health";
+  $("trash-content").hidden = mode !== "trash";
+  if (mode !== "entry") document.querySelectorAll("#entries .ag-pane-item.is-active").forEach((n) => n.classList.remove("is-active"));
+  markSidebarActive();
+}
+
+// 사이드바: 필터 · 보기 전환
+document.querySelector(".ag-sidebar").addEventListener("click", (e) => {
+  const item = e.target.closest(".ag-sidebar__item"); if (!item) return;
+  if (item.dataset.filter) {
+    filter = item.dataset.filter;
+    setViewMode("entry");
+    renderList();
+  } else if (item.dataset.view === "health") openHealth();
+  else if (item.dataset.view === "trash") openTrash();
+});
+
+// 검색 · 정렬
+let searchTimer = null;
+$("search").addEventListener("input", (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchQuery = e.target.value.trim();
+    if (viewMode !== "entry") setViewMode("entry");
+    renderList();
+  }, 80);
+});
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.target.value = ""; searchQuery = ""; renderList(); e.target.blur(); }
+  if (e.key === "ArrowDown") { e.preventDefault(); moveSelection(1); }
+  if (e.key === "Enter") { e.preventDefault(); if (selectedId) copySecret(selectedId); }
+});
+$("sort").addEventListener("change", (e) => { sortMode = e.target.value; renderList(); });
+
+function moveSelection(delta) {
+  const list = visibleEntries(); if (!list.length) return;
+  const idx = Math.max(0, list.findIndex((e) => e.id === selectedId));
+  const next = list[Math.min(list.length - 1, Math.max(0, idx + delta))];
+  if (next) {
+    selectEntry(next.id);
+    document.querySelector(`#entries .ag-pane-item[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+// ============================================================ 상세
+let totpInterval = null;
+function stopTotpUpdates() { if (totpInterval) { clearInterval(totpInterval); totpInterval = null; } }
+
+async function copySecret(entryId) {
   try {
-    const r = await invoke("analyze_health");
-    renderHealth(r);
-  } catch (e) {
-    $("health-content").innerHTML = `<div class="health-empty" style="color: var(--danger)">${escapeHtml(String(e))}</div>`;
+    const sec = await invoke("copy_to_clipboard", { entryId, delayMs: prefs.clipboardMs });
+    startClipboardPill(prefs.clipboardMs);
+    toast(`비밀번호를 복사했습니다 — ${sec}초 뒤 자동으로 지웁니다`, "ok");
+  } catch (err) { toast(errOf(err), "err"); }
+}
+
+function rotationAlertHtml(entry) {
+  const s = rotationStatus(entry);
+  if (s.kind !== "overdue" && s.kind !== "upcoming") return "";
+  const overdue = s.kind === "overdue";
+  return `
+    <div class="ag-alert ${overdue ? "ag-alert--crit" : "ag-alert--warn"}">
+      <i class="ph ${overdue ? "ph-warning-circle" : "ph-calendar-check"}"></i>
+      <div class="ag-flex-1"><div class="ag-alert__title">${overdue ? `변경 기한이 ${s.days}일 지났습니다` : `${s.days}일 뒤 변경 예정입니다`}</div>
+      ${entry.rotation_days}일 주기로 바꾸도록 설정되어 있습니다.</div>
+      <button class="ag-btn ag-btn--sm ${overdue ? "ag-btn--primary" : "ag-btn--outline"}" type="button" data-act="change-password">지금 변경</button>
+    </div>`;
+}
+
+function rotationLabel(entry) {
+  const s = rotationStatus(entry);
+  if (s.kind === "none") return "사용 안 함";
+  if (s.kind === "overdue") return `${entry.rotation_days}일 · ${s.days}일 지남`;
+  return `${entry.rotation_days}일 · ${s.days}일 남음`;
+}
+
+async function renderDetail(entry) {
+  revealedValue = null;
+  currentEntry = entry;
+  stopTotpUpdates();
+  const content = $("detail-content");
+  if (viewMode !== "entry") return;
+  if (!entry) {
+    content.hidden = true; content.innerHTML = "";
+    $("detail-empty").hidden = false;
+    $("empty-title").textContent = entries.length ? "항목을 선택하세요" : "Vault 가 비어 있습니다";
+    $("empty-desc").textContent = entries.length ? "왼쪽 목록에서 항목을 고르거나 새로 추가합니다." : "첫 비밀번호를 추가해 보세요.";
+    return;
+  }
+  $("detail-empty").hidden = true;
+  content.hidden = false;
+  const username = entry.username || "";
+  const url = entry.url || "";
+  const group = entry.group_id ? groups.find((g) => g.id === entry.group_id) : null;
+
+  content.innerHTML = `
+    <div class="ag-page-header">
+      <div class="ag-page-header__title">
+        <div class="ag-row ag-gap-4">
+          ${entry.group_color
+            ? `<span class="ag-avatar ag-avatar--lg bp-avatar" data-dot="${esc(entry.group_color)}">${initialOf(entry.title)}</span>`
+            : `<span class="ag-avatar ag-avatar--lg ag-avatar--neutral">${initialOf(entry.title)}</span>`}
+          <div class="ag-min-0">
+            <h1 class="ag-truncate">${esc(entry.title)}</h1>
+            <p class="ag-text-sm ag-text-3">${url ? esc(hostOf(url)) + " · " : ""}수정 ${esc(fmtRelative(entry.updated_at))} · v${entry.current_version}</p>
+          </div>
+        </div>
+      </div>
+      <div class="ag-page-header__actions">
+        <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-act="toggle-favorite" aria-pressed="${entry.favorite}" aria-label="${entry.favorite ? "즐겨찾기 해제" : "즐겨찾기"}" data-tip="${entry.favorite ? "즐겨찾기 해제" : "즐겨찾기"}">
+          <i class="${entry.favorite ? "ph-fill ph-star bp-star" : "ph ph-star"}"></i></button>
+        <button class="ag-btn ag-btn--outline" type="button" data-act="edit-meta"><i class="ph ph-pencil-simple"></i>편집</button>
+        <div class="ag-dropdown">
+          <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-ag-dropdown aria-haspopup="menu" aria-label="더 보기"><i class="ph ph-dots-three"></i></button>
+          <div class="ag-menu" role="menu">
+            <button class="ag-menu__item" type="button" data-act="change-password"><i class="ph ph-key"></i>비밀번호 변경</button>
+            <button class="ag-menu__item" type="button" data-act="change-group"><i class="ph ph-folder-simple"></i>그룹 변경</button>
+            <button class="ag-menu__item" type="button" data-act="change-rotation"><i class="ph ph-calendar-check"></i>변경 주기</button>
+            <button class="ag-menu__item" type="button" data-act="setup-totp"><i class="ph ph-shield-check"></i>2단계 인증 설정</button>
+            <div class="ag-menu__sep"></div>
+            <button class="ag-menu__item is-danger" type="button" data-act="delete-entry"><i class="ph ph-trash"></i>휴지통으로 이동</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    ${rotationAlertHtml(entry)}
+
+    <section class="ag-card">
+      <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--accent"><i class="ph ph-key"></i></span><h2 class="ag-card__title">로그인 정보</h2></div></div>
+      <div class="ag-stack">
+        <div class="ag-field">
+          <span class="ag-label">사용자명</span>
+          <div class="bp-field-row">
+            <input class="ag-input" readonly value="${esc(username)}" placeholder="없음" aria-label="사용자명" />
+            <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-act="copy-username" aria-label="사용자명 복사" data-tip="복사" ${username ? "" : "disabled"}><i class="ph ph-copy"></i></button>
+          </div>
+        </div>
+        <div class="ag-field">
+          <span class="ag-label">비밀번호</span>
+          <div class="bp-field-row">
+            <input class="ag-input ag-input--mono bp-masked" id="pw-value" readonly value="••••••••••••" aria-label="비밀번호" />
+            <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-act="reveal-secret" id="reveal-btn" aria-pressed="false" aria-label="비밀번호 보기" data-tip="보기"><i class="ph ph-eye"></i></button>
+            <button class="ag-btn ag-btn--primary" type="button" data-act="copy-secret"><i class="ph ph-copy"></i>복사</button>
+          </div>
+        </div>
+        <div class="ag-field">
+          <span class="ag-label">웹사이트</span>
+          <div class="bp-field-row">
+            <input class="ag-input" readonly value="${esc(url)}" placeholder="없음" aria-label="웹사이트" />
+            <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-act="open-url" aria-label="브라우저로 열기" data-tip="열기" ${url ? "" : "disabled"}><i class="ph ph-arrow-square-out"></i></button>
+            <button class="ag-btn ag-btn--icon ag-btn--outline" type="button" data-act="copy-url" aria-label="URL 복사" data-tip="복사" ${url ? "" : "disabled"}><i class="ph ph-copy"></i></button>
+          </div>
+        </div>
+      </div>
+      <div class="ag-card__foot">
+        <div class="ag-cluster">
+          <button class="ag-chip ag-chip--sm" type="button" data-act="change-group">
+            ${group ? `<span class="ag-dot bp-dot" data-dot="${esc(group.color || "#8a8f98")}"></span>${esc(group.name)}` : '<i class="ph ph-folder-simple"></i>그룹 없음'}
+          </button>
+          <button class="ag-chip ag-chip--sm" type="button" data-act="change-rotation"><i class="ph ph-calendar-check"></i>변경 주기 ${esc(rotationLabel(entry))}</button>
+        </div>
+        <span class="ag-text-xs ag-text-3">${esc(fmtDate(entry.updated_at))}</span>
+      </div>
+    </section>
+
+    <section class="ag-card" id="totp-card"></section>
+
+    <section class="ag-card">
+      <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--info"><i class="ph ph-note"></i></span><h2 class="ag-card__title">메모</h2></div><span class="ag-text-xs ag-text-3" id="notes-saved-hint"></span></div>
+      <textarea class="ag-textarea" id="notes-edit" rows="3" placeholder="복구 코드 · 보안 질문 등 — 봉인되어 저장됩니다"></textarea>
+      <div class="ag-card__foot"><span class="ag-hint">메모는 비밀번호와 같은 방식으로 봉인됩니다.</span><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" id="notes-save-btn" disabled>저장</button></div>
+    </section>
+
+    <section class="ag-card ag-card--flush">
+      <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--info"><i class="ph ph-clock-counter-clockwise"></i></span><div><h2 class="ag-card__title">비밀번호 이력</h2><p class="ag-card__subtitle">바꿀 때마다 이전 값이 남고, 어느 시점으로든 되돌릴 수 있습니다.</p></div></div></div>
+      <div id="versions-box"><div class="ag-skeleton-rows" data-rows="2"></div></div>
+    </section>
+  `;
+  paint(content);
+
+  content.onclick = (e) => onDetailAction(e, entry);
+  $("notes-edit").addEventListener("input", () => { $("notes-save-btn").disabled = false; $("notes-saved-hint").textContent = "저장 안 됨"; });
+  $("notes-save-btn").addEventListener("click", saveNotes);
+  loadVersions(entry.id);
+  loadNotes(entry.id);
+  startTotpUpdates(entry);
+}
+
+function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
+
+async function onDetailAction(e, entry) {
+  const t = e.target.closest("[data-act]"); if (!t) return;
+  const act = t.dataset.act;
+  // 메뉴에서 고른 경우 드롭다운을 닫는다
+  t.closest(".ag-dropdown")?.classList.remove("is-open");
+  const username = entry.username || "", url = entry.url || "";
+  try {
+    if (act === "copy-username" && username) { await copyText(username); toast("사용자명을 복사했습니다", "ok"); }
+    else if (act === "copy-url" && url) { await copyText(url); toast("URL 을 복사했습니다", "ok"); }
+    else if (act === "copy-secret") await copySecret(entry.id);
+    else if (act === "open-url" && url) await invoke("open_url", { url });
+    else if (act === "reveal-secret") {
+      const input = $("pw-value"), btn = $("reveal-btn");
+      if (revealedValue == null) {
+        revealedValue = await invoke("reveal_secret", { entryId: entry.id });
+        input.value = revealedValue; input.classList.remove("bp-masked");
+        btn.setAttribute("aria-pressed", "true"); btn.innerHTML = '<i class="ph ph-eye-slash"></i>';
+      } else {
+        revealedValue = null;
+        input.value = "••••••••••••"; input.classList.add("bp-masked");
+        btn.setAttribute("aria-pressed", "false"); btn.innerHTML = '<i class="ph ph-eye"></i>';
+      }
+    } else if (act === "toggle-favorite") {
+      const next = !entry.favorite;
+      await invoke("set_favorite", { entryId: entry.id, favorite: next });
+      toast(next ? "즐겨찾기에 추가했습니다" : "즐겨찾기에서 뺐습니다", "ok");
+      await refreshList();
+    } else if (act === "change-password") openChangeModal();
+    else if (act === "setup-totp") openTotpModal();
+    else if (act === "change-rotation") await changeRotation(entry);
+    else if (act === "change-group") await changeGroup(entry);
+    else if (act === "edit-meta") await editMeta(entry);
+    else if (act === "remove-totp") await removeTotp(entry);
+    else if (act === "copy-totp") {
+      const r = await invoke("entry_totp_code", { entryId: entry.id });
+      if (r?.code) { await copyText(r.code); toast(`인증 코드를 복사했습니다 — ${r.remaining_seconds}초 유효`, "ok"); }
+    } else if (act === "delete-entry") await deleteEntry(entry);
+    else if (act.startsWith("v-")) await onVersionAction(act, parseInt(t.dataset.version, 10), entry);
+  } catch (err) { toast(errOf(err), "err"); }
+}
+
+async function changeRotation(entry) {
+  const cur = String(entry.rotation_days || "");
+  const opts = [["", "사용 안 함"], ["30", "30일"], ["60", "60일"], ["90", "90일"], ["180", "180일"], ["365", "1년"]]
+    .map(([v, l]) => `<option value="${v}" ${cur === v ? "selected" : ""}>${l}</option>`).join("");
+  const ok = await showDialog({
+    title: "변경 주기",
+    bodyHtml: `<div class="ag-field"><label class="ag-label" for="cr-select">이 비밀번호를 바꿀 주기</label><select class="ag-select" id="cr-select">${opts}</select><span class="ag-hint">기한이 가까워지면 목록에 표시하고 알려 줍니다.</span></div>`,
+    primaryLabel: "적용", secondaryLabel: "취소",
+  });
+  if (!ok) return;
+  const v = $("cr-select").value;
+  await invoke("set_rotation_days", { entryId: entry.id, days: v ? parseInt(v, 10) : null });
+  toast("변경 주기를 바꿨습니다", "ok");
+  await refreshList();
+}
+
+async function changeGroup(entry) {
+  const opts = [`<option value="">그룹 없음</option>`]
+    .concat(groups.map((g) => `<option value="${g.id}" ${entry.group_id === g.id ? "selected" : ""}>${esc(g.name)}</option>`)).join("");
+  const ok = await showDialog({
+    title: "그룹 변경",
+    bodyHtml: `<div class="ag-field"><label class="ag-label" for="cg-select">그룹</label><select class="ag-select" id="cg-select">${opts}</select><span class="ag-hint">새 그룹은 사이드바 「그룹 관리」에서 만듭니다.</span></div>`,
+    primaryLabel: "적용", secondaryLabel: "취소",
+  });
+  if (!ok) return;
+  const val = $("cg-select").value;
+  await invoke("assign_entry_group", { entryId: entry.id, groupId: val ? parseInt(val, 10) : null });
+  toast("그룹을 바꿨습니다", "ok");
+  await refreshList();
+}
+
+async function editMeta(entry) {
+  const ok = await showDialog({
+    title: "항목 편집",
+    bodyHtml: `
+      <div class="ag-field"><label class="ag-label" for="em-title">이름 <span class="ag-req">*</span></label><input class="ag-input" id="em-title" value="${esc(entry.title)}" /></div>
+      <div class="ag-field"><label class="ag-label" for="em-username">사용자명</label><input class="ag-input" id="em-username" value="${esc(entry.username || "")}" /></div>
+      <div class="ag-field"><label class="ag-label" for="em-url">웹사이트</label><input class="ag-input" id="em-url" value="${esc(entry.url || "")}" placeholder="https://" /></div>
+      <p class="ag-hint">비밀번호는 「비밀번호 변경」에서 바꿉니다 — 이전 값이 이력에 남습니다.</p>`,
+    primaryLabel: "저장", secondaryLabel: "취소",
+    validate: () => ($("em-title").value.trim() ? null : "이름을 입력하세요"),
+  });
+  if (!ok) return;
+  await invoke("update_entry_meta", {
+    entryId: entry.id,
+    title: $("em-title").value.trim(),
+    username: $("em-username").value.trim() || null,
+    url: $("em-url").value.trim() || null,
+  });
+  toast("저장했습니다", "ok");
+  await refreshList();
+}
+
+async function removeTotp(entry) {
+  const ok = await showDialog({
+    title: "2단계 인증 제거",
+    bodyText: "이 항목의 TOTP 시드를 지웁니다. 이후에는 인증 코드를 만들 수 없습니다.",
+    primaryLabel: "제거", secondaryLabel: "취소", danger: true,
+  });
+  if (!ok) return;
+  await invoke("clear_entry_totp", { entryId: entry.id });
+  toast("2단계 인증을 제거했습니다", "ok");
+  await refreshList();
+}
+
+async function deleteEntry(entry) {
+  const ok = await showDialog({
+    title: "휴지통으로 이동",
+    bodyHtml: `<p><b>${esc(entry.title)}</b> 을(를) 휴지통으로 옮깁니다.</p><p class="ag-hint">휴지통에서 복원할 수 있고, 보관 기간이 지나면 이력과 함께 영구 삭제됩니다.</p>`,
+    primaryLabel: "휴지통으로", secondaryLabel: "취소", danger: true,
+  });
+  if (!ok) return;
+  await invoke("delete_entry", { entryId: entry.id });
+  toast(`"${entry.title}" 을(를) 휴지통으로 옮겼습니다`, "ok");
+  selectedId = null;
+  await refreshList();
+  refreshTrashCount();
+}
+
+// ---- TOTP 카드 ----
+function totpHeadHtml(extra) {
+  return `<div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ag-card__icon--good"><i class="ph ph-shield-check"></i></span><h2 class="ag-card__title">2단계 인증</h2></div>${extra || ""}</div>`;
+}
+function renderTotpEmpty() {
+  const box = $("totp-card"); if (!box) return;
+  box.innerHTML = totpHeadHtml() + `
+    <div class="ag-cluster ag-cluster--between">
+      <p class="ag-text-sm ag-text-3">이 항목에는 인증 코드(TOTP)가 설정되어 있지 않습니다.</p>
+      <button class="ag-btn ag-btn--outline ag-btn--sm" type="button" data-act="setup-totp"><i class="ph ph-plus"></i>설정</button>
+    </div>`;
+}
+function renderTotpActive(r) {
+  const box = $("totp-card"); if (!box) return;
+  const code = r.code || "";
+  const half = Math.ceil(code.length / 2);
+  const formatted = code ? `${code.slice(0, half)} ${code.slice(half)}` : "— — —";
+  const pct = Math.max(0, Math.round((r.remaining_seconds / r.period) * 100));
+  const tone = r.remaining_seconds <= 5 ? "ag-ring--crit" : r.remaining_seconds <= 10 ? "ag-ring--warn" : "ag-ring--good";
+  const existing = box.querySelector(".bp-otp");
+  if (existing) {   // 1초마다 전체를 다시 그리지 않는다(포커스 · 메뉴 유지)
+    existing.textContent = formatted;
+    const ring = box.querySelector(".ag-ring");
+    ring.className = `ag-ring ${tone}`; ring.style.setProperty("--p", pct);
+    ring.querySelector("span").textContent = r.remaining_seconds;
+    return;
+  }
+  box.innerHTML = totpHeadHtml(`
+      <div class="ag-cluster ag-cluster--nowrap">
+        <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-act="setup-totp" aria-label="변경" data-tip="변경"><i class="ph ph-pencil-simple"></i></button>
+        <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--danger ag-btn--sm" type="button" data-act="remove-totp" aria-label="제거" data-tip="제거"><i class="ph ph-trash"></i></button>
+      </div>`) + `
+    <div class="ag-cluster ag-cluster--between">
+      <div class="ag-row ag-gap-4">
+        <div class="ag-ring ${tone}" data-pct="${pct}"><span>${r.remaining_seconds}</span></div>
+        <div><button class="bp-otp" type="button" data-act="copy-totp" aria-label="인증 코드 복사">${esc(formatted)}</button>
+        <div class="ag-text-xs ag-text-3">${r.period}초마다 바뀜 · 누르면 복사</div></div>
+      </div>
+      <button class="ag-btn ag-btn--outline" type="button" data-act="copy-totp"><i class="ph ph-copy"></i>코드 복사</button>
+    </div>`;
+  paint(box);
+}
+async function startTotpUpdates(entry) {
+  stopTotpUpdates();
+  if (!entry?.has_totp) { renderTotpEmpty(); return; }
+  const tick = async () => {
+    if (!currentEntry || currentEntry.id !== entry.id) { stopTotpUpdates(); return; }
+    try {
+      const r = await invoke("entry_totp_code", { entryId: entry.id });
+      if (!r) { renderTotpEmpty(); stopTotpUpdates(); return; }
+      renderTotpActive(r);
+    } catch (e) {
+      stopTotpUpdates();
+      const box = $("totp-card");
+      if (box) box.innerHTML = totpHeadHtml() + `<div class="ag-empty ag-empty--error ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-warning-circle"></i></span><div class="ag-empty__title">코드를 만들지 못했습니다</div><p>${esc(errOf(e))}</p></div>`;
+    }
+  };
+  await tick();
+  totpInterval = setInterval(tick, 1000);
+}
+
+// ---- 메모 ----
+async function loadNotes(entryId) {
+  try {
+    const n = await invoke("get_entry_notes", { entryId });
+    if ($("notes-edit")) $("notes-edit").value = n || "";
+  } catch (_) { if ($("notes-edit")) $("notes-edit").value = ""; }
+}
+let notesHintTimer = null;
+async function saveNotes() {
+  if (!currentEntry) return;
+  try {
+    await invoke("set_entry_notes", { entryId: currentEntry.id, notes: $("notes-edit").value });
+    $("notes-save-btn").disabled = true;
+    $("notes-saved-hint").textContent = "저장됨";
+    clearTimeout(notesHintTimer);
+    notesHintTimer = setTimeout(() => { if ($("notes-saved-hint")) $("notes-saved-hint").textContent = ""; }, 2000);
+  } catch (err) { toast(errOf(err), "err"); }
+}
+
+// ---- 버전 이력 ----
+async function loadVersions(entryId) {
+  const box = $("versions-box"); if (!box) return;
+  let versions = [];
+  try { versions = await invoke("list_versions", { entryId }); }
+  catch (e) {
+    box.innerHTML = `<div class="ag-empty ag-empty--error ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-warning-circle"></i></span><div class="ag-empty__title">이력을 불러오지 못했습니다</div><p>${esc(errOf(e))}</p></div>`;
+    return;
+  }
+  if (!versions.length) { box.innerHTML = `<div class="ag-empty ag-empty--sm"><div class="ag-empty__title">이력이 없습니다</div></div>`; return; }
+  box.innerHTML = `
+    <div class="ag-table-wrap">
+      <table class="ag-table ag-table--dense">
+        <thead><tr><th>버전</th><th>바꾼 때</th><th>사유</th><th class="ag-th--actions"><span class="ag-sr-only">작업</span></th></tr></thead>
+        <tbody>${versions.map((v) => `
+          <tr>
+            <td><span class="ag-row ag-gap-2"><span class="ag-mono">v${v.version}</span>${v.is_current ? '<span class="ag-badge ag-badge--sm ag-badge--accent">현재</span>' : ""}</span></td>
+            <td class="ag-num ag-text-2">${esc(fmtDate(v.created_at))}</td>
+            <td class="ag-td--truncate"><span title="${esc(v.reason || "")}">${v.reason ? esc(v.reason) : '<span class="ag-text-3">—</span>'}</span></td>
+            <td class="ag-td--actions"><div class="ag-cluster ag-cluster--nowrap">
+              <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-act="v-reveal" data-version="${v.version}" aria-label="v${v.version} 보기" data-tip="보기"><i class="ph ph-eye"></i></button>
+              <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-act="v-copy" data-version="${v.version}" aria-label="v${v.version} 복사" data-tip="복사"><i class="ph ph-copy"></i></button>
+              ${v.is_current ? "" : `<button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-act="v-restore" data-version="${v.version}" aria-label="v${v.version} 으로 되돌리기" data-tip="되돌리기"><i class="ph ph-arrow-counter-clockwise"></i></button>`}
+            </div></td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+async function onVersionAction(act, v, entry) {
+  if (!Number.isFinite(v)) return;
+  if (act === "v-copy") {
+    await copyText(await invoke("reveal_version_secret", { entryId: entry.id, version: v }));
+    toast(`v${v} 을(를) 복사했습니다`, "ok");
+  } else if (act === "v-reveal") {
+    const sec = await invoke("reveal_version_secret", { entryId: entry.id, version: v });
+    const ok = await showDialog({
+      title: `v${v} 비밀번호`,
+      bodyHtml: `<input class="ag-input ag-input--mono" readonly value="${esc(sec)}" aria-label="비밀번호" />`,
+      primaryLabel: "복사", secondaryLabel: "닫기",
+    });
+    if (ok) { await copyText(sec); toast(`v${v} 을(를) 복사했습니다`, "ok"); }
+  } else if (act === "v-restore") {
+    const ok = await showDialog({
+      title: `v${v} 으로 되돌리기`,
+      bodyText: `v${v} 의 비밀번호를 새 버전으로 기록합니다. 현재 값도 이력에 그대로 남습니다.`,
+      primaryLabel: "되돌리기", secondaryLabel: "취소",
+    });
+    if (!ok) return;
+    const newV = await invoke("restore_version", { entryId: entry.id, version: v });
+    toast(`v${v} 을(를) v${newV} 로 되돌렸습니다`, "ok");
+    await refreshList();
+  }
+}
+
+// ============================================================ 공용 확인 · 입력 대화상자
+function showDialog({ title, bodyHtml, bodyText, primaryLabel, secondaryLabel, tertiaryLabel, danger, validate }) {
+  return new Promise((resolve) => {
+    const d = $("modal-dialog");
+    $("dialog-title").textContent = title || "";
+    $("dialog-body").innerHTML = bodyHtml || (bodyText ? `<p class="ag-text-2">${esc(bodyText)}</p>` : "");
+    const foot = $("dialog-footer");
+    foot.innerHTML = "";
+    let settled = false;
+    const done = (v) => { if (settled) return; settled = true; d.removeEventListener("close", onClose); closeDialog(d); resolve(v); };
+    const onClose = () => done(false);
+    d.addEventListener("close", onClose);
+    const errBox = document.createElement("p");
+    errBox.className = "ag-field__error"; errBox.hidden = true; errBox.setAttribute("role", "alert");
+    $("dialog-body").appendChild(errBox);
+    const btn = (label, cls, value) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = `ag-btn ${cls}`; b.textContent = label;
+      b.onclick = () => {
+        if (value === true && validate) { const msg = validate(); if (msg) { showError(errBox, msg); return; } }
+        done(value);
+      };
+      return b;
+    };
+    if (tertiaryLabel) { foot.appendChild(btn(tertiaryLabel, "ag-btn--ghost", "tertiary")); const sp = document.createElement("span"); sp.className = "ag-spacer"; foot.appendChild(sp); }
+    if (secondaryLabel) foot.appendChild(btn(secondaryLabel, "ag-btn--ghost", false));
+    if (primaryLabel) foot.appendChild(btn(primaryLabel, danger ? "ag-btn--danger" : "ag-btn--primary", true));
+    paint($("dialog-body"));
+    openDialog("modal-dialog");
+    const first = $("dialog-body").querySelector("input:not([readonly]), select, textarea");
+    setTimeout(() => (first || foot.lastElementChild)?.focus(), 30);
+    $("dialog-body").onkeydown = (e) => {
+      if (e.key === "Enter" && e.target.tagName === "INPUT" && primaryLabel) { e.preventDefault(); foot.lastElementChild.click(); }
+    };
+  });
+}
+
+// ============================================================ 건강 검진
+async function openHealth() {
+  setViewMode("health");
+  const box = $("health-content");
+  box.innerHTML = `
+    <div class="ag-page-header"><div class="ag-page-header__title"><h1>건강 검진</h1><p class="ag-text-2">약하거나 겹치거나 오래된 비밀번호를 찾습니다.</p></div></div>
+    <div class="ag-card"><div class="ag-skeleton-card"><div class="ag-skeleton"></div><div class="ag-skeleton"></div><div class="ag-skeleton"></div></div></div>`;
+  try { renderHealth(await invoke("analyze_health")); }
+  catch (e) {
+    box.innerHTML = `<div class="ag-empty ag-empty--error"><span class="ag-empty__icon"><i class="ph ph-warning-circle"></i></span><div class="ag-empty__title">분석하지 못했습니다</div><p>${esc(errOf(e))}</p><div class="ag-empty__actions"><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" id="health-retry"><i class="ph ph-arrows-clockwise"></i>다시 시도</button></div></div>`;
+    $("health-retry").onclick = openHealth;
   }
 }
 
 function renderHealth(r) {
   const score = r.avg_score || 0;
-  const avgClass = score >= 3 ? "ok" : score >= 2 ? "warn" : "danger";
-  const weakClass = r.weak.length === 0 ? "ok" : r.weak.length >= 3 ? "danger" : "warn";
   const reusedCount = r.reused_groups.reduce((s, g) => s + g.entries.length, 0);
-  const reusedClass = reusedCount === 0 ? "ok" : "danger";
-  const agedClass = r.aged.length === 0 ? "ok" : "warn";
-
-  const rowHTML = (entryId, title, meta) => `
-    <div class="health-row" data-jump="${escapeHtml(entryId)}">
-      <span>${escapeHtml(title)}</span>
-      <span class="meta">${escapeHtml(meta || "")}</span>
+  const row = (id, title, meta, tone) => `
+    <a href="#" class="ag-list__item" data-jump="${esc(id)}">
+      <span class="ag-list__label"><span class="ag-dot ${tone}"></span><span>${esc(title)}</span></span>
+      <span class="ag-text-xs ag-text-3 ag-nowrap">${esc(meta || "")}</span>
+    </a>`;
+  const empty = (text) => `<div class="ag-empty ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-check-circle"></i></span><div class="ag-empty__title">${text}</div></div>`;
+  const stat = (icon, tone, value, label, foot) => `
+    <div class="ag-card ag-card--sm ag-col-3 ag-stat-card">
+      <div class="ag-stat-card__head"><span class="ag-stat-card__icon ${tone}"><i class="ph ${icon}"></i></span></div>
+      <div class="ag-stat ag-stat--sm"><span class="ag-stat__value">${value}</span><span class="ag-stat__label">${label}</span></div>
+      <div class="ag-stat-card__foot">${foot}</div>
     </div>`;
-
-  const weakSection = r.weak.length === 0
-    ? `<div class="health-empty">약한 비밀번호가 없습니다. 👍</div>`
-    : r.weak.map((w) => rowHTML(w.entry_id, w.title, `점수 ${w.score}/4`)).join("");
-
-  const reusedSection = r.reused_groups.length === 0
-    ? `<div class="health-empty">중복 사용된 비밀번호가 없습니다. 👍</div>`
-    : r.reused_groups.map((g) => `
-        <div class="reused-group">
-          <div class="gh">그룹 ${g.group_id} · ${g.entries.length}개 항목이 같은 비밀번호를 사용</div>
-          ${g.entries.map((e) => rowHTML(e.entry_id, e.title, "")).join("")}
-        </div>`).join("");
-
-  const agedSection = r.aged.length === 0
-    ? `<div class="health-empty">1년 이상 변경 안 된 비밀번호가 없습니다.</div>`
-    : r.aged.map((a) => rowHTML(a.entry_id, a.title, `${a.age_days}일 전 변경`)).join("");
+  const section = (icon, tone, title, sub, count, body) => `
+    <section class="ag-card">
+      <div class="ag-card__head"><div class="ag-card__heading"><span class="ag-card__icon ${tone}"><i class="ph ${icon}"></i></span><div><h2 class="ag-card__title">${title}</h2><p class="ag-card__subtitle">${sub}</p></div></div><span class="ag-badge ag-badge--count">${count}</span></div>
+      ${body}
+    </section>`;
 
   $("health-content").innerHTML = `
-    <h2>Vault 건강 검진</h2>
-    <p class="lead">잠금 해제된 상태에서만 분석합니다. 평문 비밀번호는 분석 직후 메모리에서 폐기됩니다.</p>
-
-    <div class="stat-grid">
-      <div class="stat">
-        <div class="label">전체 항목</div>
-        <div class="value">${r.total_entries}</div>
-        <div class="sub">관리 중</div>
-      </div>
-      <div class="stat ${avgClass}">
-        <div class="label">평균 강도</div>
-        <div class="value">${score.toFixed(2)}</div>
-        <div class="sub">/ 4.00 (zxcvbn)</div>
-      </div>
-      <div class="stat ${weakClass}">
-        <div class="label">약한 비밀번호</div>
-        <div class="value">${r.weak.length}</div>
-        <div class="sub">점수 ≤ ${1}</div>
-      </div>
-      <div class="stat ${reusedClass}">
-        <div class="label">중복 사용</div>
-        <div class="value">${reusedCount}</div>
-        <div class="sub">${r.reused_groups.length}개 그룹</div>
-      </div>
+    <div class="ag-page-header">
+      <div class="ag-page-header__title"><h1>건강 검진</h1><p class="ag-text-2">분석은 잠금 해제 상태에서 이 기기 안에서만 하며, 평문은 분석 직후 메모리에서 지웁니다.</p></div>
+      <div class="ag-page-header__actions"><button class="ag-btn ag-btn--outline" type="button" id="health-refresh"><i class="ph ph-arrows-clockwise"></i>다시 분석</button></div>
     </div>
-
-    <div class="health-section">
-      <h3 class="${r.weak.length ? 'danger' : ''}">약한 비밀번호 <span class="chip">${r.weak.length}</span></h3>
-      ${weakSection}
+    <div class="ag-grid">
+      ${stat("ph-vault", "", r.total_entries, "전체 항목", "관리 중")}
+      ${stat("ph-gauge", "", `${score.toFixed(1)}<small>/4</small>`, "평균 강도", "zxcvbn 점수")}
+      ${stat("ph-warning", r.weak.length ? "ag-stat-card__icon--crit" : "ag-stat-card__icon--good", r.weak.length, "약한 비밀번호", "점수 1 이하")}
+      ${stat("ph-copy", reusedCount ? "ag-stat-card__icon--warn" : "ag-stat-card__icon--good", reusedCount, "중복 사용", `${r.reused_groups.length}개 묶음`)}
     </div>
-
-    <div class="health-section">
-      <h3 class="${r.reused_groups.length ? 'danger' : ''}">중복 사용된 비밀번호 <span class="chip">${r.reused_groups.length} 그룹</span></h3>
-      ${reusedSection}
-    </div>
-
-    <div class="health-section">
-      <h3 class="${r.aged.length ? 'warn' : ''}">오래된 비밀번호 (1년+) <span class="chip">${r.aged.length}</span></h3>
-      ${agedSection}
-    </div>
+    ${section("ph-warning", "ag-card__icon--crit", "약한 비밀번호", "추측하기 쉬워 바로 바꾸는 것이 좋습니다", r.weak.length,
+      r.weak.length ? `<div class="ag-list">${r.weak.map((w) => row(w.entry_id, w.title, `점수 ${w.score}/4`, "ag-dot--crit")).join("")}</div>` : empty("약한 비밀번호가 없습니다"))}
+    ${section("ph-copy", "ag-card__icon--warn", "중복 사용", "한 곳이 새면 같은 비밀번호를 쓰는 곳이 모두 위험합니다", r.reused_groups.length,
+      r.reused_groups.length ? r.reused_groups.map((g) => `
+        <div class="ag-stack ag-stack--sm"><div class="ag-eyebrow">${g.entries.length}개 항목이 같은 비밀번호</div>
+        <div class="ag-list">${g.entries.map((e) => row(e.entry_id, e.title, "", "ag-dot--warn")).join("")}</div></div>`).join("")
+        : empty("중복된 비밀번호가 없습니다"))}
+    ${section("ph-hourglass", "ag-card__icon--info", "오래된 비밀번호", "1년 넘게 바꾸지 않았습니다", r.aged.length,
+      r.aged.length ? `<div class="ag-list">${r.aged.map((a) => row(a.entry_id, a.title, `${a.age_days}일 전`, "ag-dot--info")).join("")}</div>` : empty("1년 넘은 비밀번호가 없습니다"))}
   `;
-
-  // 항목 클릭 시 일반 보기로 이동
+  $("health-refresh").onclick = openHealth;
   $("health-content").onclick = (ev) => {
     const t = ev.target.closest("[data-jump]"); if (!t) return;
+    ev.preventDefault();
+    filter = "all"; searchQuery = ""; $("search").value = "";
     selectedId = t.dataset.jump;
     setViewMode("entry");
     renderList();
   };
 }
 
-$("health-btn").addEventListener("click", openHealth);
-
-// ============================================================ 변경 주기 계산
-function entryRotationStatus(entry) {
-  if (!entry || !entry.rotation_days) return { kind: "none" };
-  const updated = new Date(entry.updated_at).getTime();
-  if (!Number.isFinite(updated)) return { kind: "none" };
-  const elapsed = Math.floor((Date.now() - updated) / 86400000);
-  const remaining = entry.rotation_days - elapsed;
-  if (remaining <= 0) return { kind: "overdue", days: -remaining };
-  if (remaining <= 14) return { kind: "upcoming", days: remaining };
-  return { kind: "ok", days: remaining };
-}
-function rotationBadgeHtml(entry) {
-  const s = entryRotationStatus(entry);
-  if (s.kind === "none") return "";
-  const cls = s.kind === "overdue" ? "danger" : s.kind === "upcoming" ? "warn" : "";
-  const icon = s.kind === "overdue" ? "⚠" : s.kind === "upcoming" ? "⏰" : "🗓";
-  const label = s.kind === "overdue"
-    ? `${s.days}일 지남 — 변경 필요`
-    : s.kind === "upcoming"
-      ? `${s.days}일 후 변경 권장`
-      : `다음 변경까지 ${s.days}일`;
-  return `<span class="group-pill" style="margin-left:8px ${cls ? `; color: var(--${cls})` : ''}" data-act="change-rotation" title="변경 주기 설정">${icon} ${escapeHtml(label)}</span>`;
-}
-
-// ============================================================ detail
-const ICON_COPY = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
-const ICON_EYE  = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-const ICON_EDIT = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
-const ICON_UNDO = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>';
-
-let currentEntry = null;
-let versionsCache = [];
-
-async function renderDetail(entry) {
-  revealed = false; revealedValue = null;
-  currentEntry = entry;
-  const empty = $("detail-empty"), content = $("detail-content");
-  if (!entry) { empty.classList.remove("hidden"); content.classList.add("hidden"); content.innerHTML = ""; return; }
-  empty.classList.add("hidden"); content.classList.remove("hidden");
-
-  const username = entry.username || "";
-  const url = entry.url || "";
-  const updated = entry.updated_at ? new Date(entry.updated_at).toLocaleString("ko-KR") : "-";
-
-  content.innerHTML = `
-    <div class="detail-head">
-      <div class="meta">
-        <h2>${escapeHtml(entry.title)}</h2>
-        <div class="sub-title">
-          v${entry.current_version} · 업데이트 ${escapeHtml(updated)}
-          <span class="group-pill ${entry.group_id ? '' : 'empty'}" data-act="change-group" title="그룹 변경">
-            ${entry.group_id
-              ? `<span class="color-dot" style="background:${escapeHtml(entry.group_color || '#888')}"></span>${escapeHtml(entry.group_name || '')}`
-              : '그룹 없음'}
-          </span>
-          ${rotationBadgeHtml(entry)}
-        </div>
-      </div>
-      <div class="actions">
-        <button class="btn-ghost" data-act="toggle-favorite" title="${entry.favorite ? '즐겨찾기 해제' : '즐겨찾기'}" style="${entry.favorite ? 'color: var(--warn); border-color: var(--warn)' : ''}">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="${entry.favorite ? 'currentColor' : 'none'}" stroke="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        </button>
-        <button class="btn-ghost" data-act="edit-meta" title="제목 · 사용자명 · URL 수정">정보 수정</button>
-        <button class="btn-ghost" data-act="change-password" title="패스워드 변경">${ICON_EDIT}<span style="margin-left:6px">변경</span></button>
-        <button class="btn-ghost" data-act="delete-entry" title="항목 삭제" style="color: var(--danger); border-color: var(--line)">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          <span style="margin-left:6px">휴지통</span>
-        </button>
-      </div>
-    </div>
-    <div class="fields">
-      <div class="field">
-        <div class="label">사용자명</div>
-        <div class="value ${username ? '' : 'empty'}" data-act="copy-username">${escapeHtml(username || "(없음)")}</div>
-        <div class="actions">
-          ${username ? `<button class="btn-icon" data-act="copy-username" title="복사">${ICON_COPY}</button>` : ''}
-        </div>
-      </div>
-      <div class="field">
-        <div class="label">패스워드</div>
-        <div class="value mono" data-act="copy-secret" id="pw-value" title="클릭하면 클립보드로 복사 (자동 클리어)">${"•".repeat(12)}</div>
-        <div class="actions">
-          <button class="btn-icon" data-act="reveal-secret" id="reveal-btn" title="보기/숨기기">${ICON_EYE}</button>
-          <button class="btn-icon" data-act="copy-secret" title="복사 (자동 클리어)">${ICON_COPY}</button>
-        </div>
-      </div>
-      <div class="field">
-        <div class="label">URL</div>
-        <div class="value ${url ? 'link' : 'empty'}" data-act="${url ? 'open-url' : ''}">${escapeHtml(url || "(없음)")}</div>
-        <div class="actions">
-          ${url ? `<button class="btn-icon" data-act="copy-url" title="복사">${ICON_COPY}</button>` : ''}
-        </div>
-      </div>
-    </div>
-
-    <div class="section-h">2단계 인증 (TOTP)</div>
-    <div class="totp-card" id="totp-card"></div>
-
-    <div class="section-h">메모</div>
-    <div class="notes-card">
-      <textarea id="notes-edit" placeholder="(선택) 자유 메모 — 봉인된 상태로 저장됩니다"></textarea>
-      <div class="row">
-        <span class="saved-hint" id="notes-saved-hint"></span>
-        <button class="btn-ghost" id="notes-save-btn" style="width: auto">저장</button>
-      </div>
-    </div>
-
-    <div class="section-h">버전 이력</div>
-    <div class="versions" id="versions-box">
-      <div style="padding: 14px; color: var(--muted); font-size: 12px">불러오는 중…</div>
-    </div>
-  `;
-
-  content.onclick = async (e) => {
-    const t = e.target.closest("[data-act]"); if (!t) return;
-    const act = t.dataset.act;
-    const v = t.dataset.version ? parseInt(t.dataset.version, 10) : null;
-    if (act === "copy-username" && username) {
-      await copyText(username); toast("사용자명을 복사했습니다", "ok");
-    } else if (act === "copy-url" && url) {
-      await copyText(url); toast("URL을 복사했습니다", "ok");
-    } else if (act === "copy-secret") {
-      try {
-        const sec = await invoke("copy_to_clipboard", { entryId: entry.id, delayMs: prefs.clipboardMs });
-        startClipboardPill(prefs.clipboardMs);
-        toast(`패스워드 복사됨 — ${sec}초 후 자동 클리어`, "ok");
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "toggle-favorite") {
-      try {
-        const next = !entry.favorite;
-        await invoke("set_favorite", { entryId: entry.id, favorite: next });
-        entry.favorite = next;
-        await refreshList();
-        toast(next ? `즐겨찾기에 추가` : `즐겨찾기 해제`, "ok");
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "reveal-secret") {
-      try {
-        if (!revealed) {
-          revealedValue = await invoke("reveal_secret", { entryId: entry.id });
-          $("pw-value").textContent = revealedValue;
-        } else {
-          $("pw-value").textContent = "•".repeat(12);
-          revealedValue = null;
-        }
-        revealed = !revealed;
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "open-url" && url) {
-      try { await invoke("open_url", { url }); } catch (e) { toast(String(e), "err"); }
-    } else if (act === "change-rotation") {
-      const cur = entry.rotation_days || "";
-      let html = `<select id="cr-select" style="width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--fg);padding:8px 10px;border-radius:7px;font:inherit">`;
-      for (const opt of [["", "사용 안 함"], ["30","30일"], ["60","60일"], ["90","90일"], ["180","180일"], ["365","1년"]]) {
-        html += `<option value="${opt[0]}" ${String(cur) === opt[0] ? 'selected' : ''}>${opt[1]}</option>`;
-      }
-      html += `</select>`;
-      const ok = await showDialog({ title: "변경 주기", bodyHtml: html, primaryLabel: "적용", secondaryLabel: "취소" });
-      if (!ok) return;
-      const v = $("cr-select").value;
-      try {
-        await invoke("set_rotation_days", { entryId: entry.id, days: v ? parseInt(v, 10) : null });
-        toast("변경 주기가 갱신되었습니다", "ok");
-        await refreshList();
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "change-password") {
-      openChangeModal();
-    } else if (act === "change-group") {
-      let html = `<select id="cg-select" style="width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--fg);padding:8px 10px;border-radius:7px;font:inherit">`;
-      html += `<option value="">그룹 없음</option>`;
-      for (const g of groups) {
-        html += `<option value="${g.id}" ${entry.group_id === g.id ? 'selected' : ''}>${escapeHtml(g.name)}</option>`;
-      }
-      html += `</select>`;
-      html += `<p style="margin: 8px 0 0; color: var(--muted); font-size: 11px">사이드바 '관리'에서 새 그룹을 만들 수 있습니다.</p>`;
-      const ok = await showDialog({ title: "그룹 변경", bodyHtml: html, primaryLabel: "적용", secondaryLabel: "취소" });
-      if (!ok) return;
-      const val = $("cg-select").value;
-      const newGroupId = val ? parseInt(val, 10) : null;
-      try {
-        await invoke("assign_entry_group", { entryId: entry.id, groupId: newGroupId });
-        toast("그룹이 변경되었습니다", "ok");
-        await refreshList();
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "setup-totp") {
-      openTotpModal();
-    } else if (act === "remove-totp") {
-      const ok = await showDialog({
-        title: "TOTP 제거",
-        bodyText: "이 항목의 TOTP 시드를 제거합니다. 이후엔 코드를 생성할 수 없습니다.",
-        primaryLabel: "제거",
-        secondaryLabel: "취소",
-      });
-      if (!ok) return;
-      try {
-        await invoke("clear_entry_totp", { entryId: entry.id });
-        entry.has_totp = false;
-        stopTotpUpdates();
-        renderTotpEmptyCard();
-        await refreshList();
-        toast("TOTP가 제거되었습니다", "ok");
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "copy-totp") {
-      try {
-        const r = await invoke("entry_totp_code", { entryId: entry.id });
-        if (r && r.code) {
-          await copyText(r.code);
-          toast(`OTP 복사됨 — ${r.remaining_seconds}초 남음`, "ok");
-        }
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "edit-meta") {
-      const ok = await showDialog({
-        title: "정보 수정",
-        bodyHtml: `<label style="display:block;font-size:12px;color:var(--muted);margin:0 0 6px">제목 *</label>
-                   <input id="em-title" style="width:100%" value="${escapeHtml(entry.title)}" />
-                   <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 6px">사용자명</label>
-                   <input id="em-username" style="width:100%" value="${escapeHtml(username)}" />
-                   <label style="display:block;font-size:12px;color:var(--muted);margin:12px 0 6px">URL</label>
-                   <input id="em-url" style="width:100%" value="${escapeHtml(url)}" placeholder="https://" />
-                   <p style="margin: 10px 0 0; color: var(--muted); font-size: 11px">비밀번호는 「변경」에서 바꿉니다(이전 값이 버전으로 남음).</p>`,
-        primaryLabel: "저장",
-        secondaryLabel: "취소",
-      });
-      if (!ok) return;
-      const title = $("em-title").value.trim();
-      if (!title) { toast("제목을 입력하세요", "err"); return; }
-      try {
-        await invoke("update_entry_meta", {
-          entryId: entry.id,
-          title,
-          username: $("em-username").value.trim() || null,
-          url: $("em-url").value.trim() || null,
-        });
-        toast("저장했습니다", "ok");
-        await refreshList();
-      } catch (err) { toast(String(err), "err"); }
-    } else if (act === "delete-entry") {
-      const ok = await showDialog({
-        title: "휴지통으로 이동",
-        bodyHtml: `<p style="margin: 0"><b>${escapeHtml(entry.title)}</b> 을(를) 휴지통으로 옮깁니다.</p>
-                   <p style="margin: 8px 0 0; color: var(--muted); font-size: 12px">휴지통에서 복원할 수 있고, 보관 기간(설정)이 지나면 버전 이력과 함께 영구 삭제됩니다.</p>`,
-        primaryLabel: "휴지통으로",
-        secondaryLabel: "취소",
-        primaryClass: "btn-primary",
-      });
-      if (!ok) return;
-      try {
-        await invoke("delete_entry", { entryId: entry.id });
-        toast(`"${entry.title}" 휴지통으로 옮김`, "ok");
-        selectedId = null;
-        await refreshList();
-      } catch (err) { toast(String(err), "err"); }
-    }
-    // v-* 액션은 document 레벨에서 별도 처리합니다 (renderDetail의 innerHTML 갱신 영향 없음).
-  };
-
-  loadVersions(entry.id);
-  loadNotes(entry.id);
-  startTotpUpdates(entry);
-}
-
-// ============================================================ 노트 / TOTP
-let totpInterval = null;
-function stopTotpUpdates() {
-  if (totpInterval) { clearInterval(totpInterval); totpInterval = null; }
-}
-
-function renderTotpEmptyCard() {
-  const box = $("totp-card");
-  if (!box) return;
-  box.innerHTML = `
-    <div class="totp-empty">2단계 인증 시드가 설정되지 않았습니다.</div>
-    <div style="margin-top: 10px"><button class="btn-ghost" data-act="setup-totp">+ TOTP 추가</button></div>
-  `;
-}
-
-function renderTotpActiveCard(code, remaining, period) {
-  const box = $("totp-card");
-  if (!box) return;
-  const pct = Math.max(0, Math.round((remaining / period) * 100));
-  const formatted = code ? code.slice(0, 3) + " " + code.slice(3) : "— — —";
-  box.innerHTML = `
-    <div class="totp-row">
-      <div>
-        <div class="totp-code" data-act="copy-totp" title="클릭하여 복사">${escapeHtml(formatted)}</div>
-        <div class="totp-meta">${remaining}초 남음 · 6자리</div>
-      </div>
-      <div></div>
-      <div class="totp-actions">
-        <div class="totp-ring" style="--pct: ${pct}"><span>${remaining}</span></div>
-        <button class="btn-icon" data-act="copy-totp" title="복사">${ICON_COPY}</button>
-        <button class="btn-icon" data-act="setup-totp" title="변경">${ICON_EDIT}</button>
-        <button class="btn-icon" data-act="remove-totp" title="제거" style="color: var(--danger)">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg>
-        </button>
-      </div>
-    </div>
-  `;
-}
-
-async function startTotpUpdates(entry) {
-  stopTotpUpdates();
-  if (!entry || !entry.has_totp) { renderTotpEmptyCard(); return; }
-  async function tick() {
-    if (!currentEntry || currentEntry.id !== entry.id) { stopTotpUpdates(); return; }
-    try {
-      const r = await invoke("entry_totp_code", { entryId: entry.id });
-      if (!r) { renderTotpEmptyCard(); stopTotpUpdates(); return; }
-      renderTotpActiveCard(r.code, r.remaining_seconds, r.period);
-    } catch (e) {
-      stopTotpUpdates();
-      $("totp-card").innerHTML = `<div class="totp-empty" style="color: var(--danger)">${escapeHtml(String(e))}</div>`;
-    }
-  }
-  await tick();
-  totpInterval = setInterval(tick, 1000);
-}
-
-async function loadNotes(entryId) {
-  try {
-    const n = await invoke("get_entry_notes", { entryId });
-    const ta = $("notes-edit");
-    if (ta) { ta.value = n || ""; }
-    const hint = $("notes-saved-hint");
-    if (hint) hint.textContent = "";
-  } catch (e) {
-    const ta = $("notes-edit");
-    if (ta) ta.value = "";
-  }
-}
-
-// ============================================================ 자체 다이얼로그 (window.prompt/confirm 대체)
-function showDialog({ title, bodyHtml, bodyText, primaryLabel, secondaryLabel, primaryClass, tertiaryLabel }) {
-  return new Promise((resolve) => {
-    $("dialog-title").textContent = title || "";
-    $("dialog-body").innerHTML = bodyHtml
-      ? bodyHtml
-      : (bodyText ? `<p style="margin: 0">${escapeHtml(bodyText)}</p>` : "");
-    const footer = $("dialog-footer");
-    footer.innerHTML = "";
-    const close = (value) => {
-      $("modal-dialog").classList.remove("show");
-      resolve(value);
-    };
-    if (tertiaryLabel) {
-      const t = document.createElement("button");
-      t.className = "btn-ghost";
-      t.style.marginRight = "auto";
-      t.textContent = tertiaryLabel;
-      t.onclick = () => close("tertiary");
-      footer.appendChild(t);
-    }
-    if (secondaryLabel) {
-      const c = document.createElement("button");
-      c.className = "btn-ghost";
-      c.textContent = secondaryLabel;
-      c.onclick = () => close(false);
-      footer.appendChild(c);
-    }
-    if (primaryLabel) {
-      const p = document.createElement("button");
-      p.className = primaryClass || "btn-primary";
-      p.style.width = "auto";
-      p.textContent = primaryLabel;
-      p.onclick = () => close(true);
-      footer.appendChild(p);
-    }
-    const onBackdrop = (e) => {
-      if (e.target === $("modal-dialog")) close(false);
-    };
-    $("modal-dialog").onclick = onBackdrop;
-    $("modal-dialog").classList.add("show");
-  });
-}
-
-// v-* (버전 행 액션) 전용 위임 핸들러. document 레벨에 한 번만 설치.
-document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-act]"); if (!t) return;
-  const act = t.dataset.act;
-  if (!act || !act.startsWith("v-")) return;
-  if (!currentEntry) { toast("선택된 항목이 없습니다", "err"); return; }
-  const v = t.dataset.version ? parseInt(t.dataset.version, 10) : null;
-  if (v == null) { toast("버전 번호 누락", "err"); return; }
-  const entryId = currentEntry.id;
-  try {
-    if (act === "v-copy") {
-      const sec = await invoke("reveal_version_secret", { entryId, version: v });
-      await copyText(sec);
-      toast(`v${v} 복사됨 (클립보드)`, "ok");
-    } else if (act === "v-reveal") {
-      const sec = await invoke("reveal_version_secret", { entryId, version: v });
-      await showDialog({
-        title: `v${v} 패스워드`,
-        bodyHtml: `
-          <div style="font-family: ui-monospace, Menlo, monospace; padding: 12px; background: var(--panel-2); border-radius: 8px; word-break: break-all; font-size: 13px">${escapeHtml(sec)}</div>
-          <p style="color: var(--muted); font-size: 11px; margin-top: 10px">'복사'를 누르면 클립보드에 들어가고 30초 뒤 자동 클리어됩니다.</p>
-        `,
-        primaryLabel: "복사",
-        secondaryLabel: "닫기",
-        primaryClass: "btn-primary",
-      }).then(async (ok) => {
-        if (ok) {
-          await copyText(sec);
-          toast(`v${v} 복사됨 (클립보드)`, "ok");
-        }
-      });
-    } else if (act === "v-restore") {
-      const ok = await showDialog({
-        title: "버전 복원",
-        bodyText: `v${v}의 비밀로 되돌립니다. 현재 값은 그대로 이력에 남고, v${v}의 비밀이 새 버전으로 기록됩니다.`,
-        primaryLabel: "복원",
-        secondaryLabel: "취소",
-      });
-      if (!ok) return;
-      const newV = await invoke("restore_version", { entryId, version: v });
-      toast(`v${v} → v${newV}으로 복원되었습니다`, "ok");
-      await refreshList();
-      await loadVersions(entryId);
-    }
-  } catch (err) { toast(String(err), "err"); }
-});
-
-async function loadVersions(entryId) {
-  const box = $("versions-box");
-  try {
-    versionsCache = await invoke("list_versions", { entryId: entryId });
-  } catch (e) {
-    box.innerHTML = `<div style="padding: 14px; color: var(--danger); font-size: 12px">${escapeHtml(String(e))}</div>`;
-    return;
-  }
-  if (!versionsCache.length) {
-    box.innerHTML = `<div style="padding: 14px; color: var(--muted); font-size: 12px">버전이 없습니다.</div>`;
-    return;
-  }
-  box.innerHTML = versionsCache.map((v) => {
-    const dt = v.created_at ? new Date(v.created_at).toLocaleString("ko-KR") : "-";
-    const reason = v.reason ? escapeHtml(v.reason) : '<span style="color: var(--muted-2)">(사유 없음)</span>';
-    const cur = v.is_current ? '<span class="badge-cur">현재</span>' : '';
-    const restoreBtn = v.is_current ? '' :
-      `<button class="btn-icon" data-act="v-restore" data-version="${v.version}" title="이 버전으로 복원">${ICON_UNDO}</button>`;
-    return `
-      <div class="version ${v.is_current ? 'current' : ''}">
-        <div class="v-tag">v${v.version}${cur}</div>
-        <div>
-          <div class="v-meta">${escapeHtml(dt)}</div>
-          <div class="v-reason">${reason}</div>
-        </div>
-        <div class="actions">
-          <button class="btn-icon" data-act="v-reveal" data-version="${v.version}" title="보기">${ICON_EYE}</button>
-          <button class="btn-icon" data-act="v-copy"  data-version="${v.version}" title="클립보드 복사">${ICON_COPY}</button>
-          ${restoreBtn}
-        </div>
-      </div>
-    `;
-  }).join("");
-}
-
-
-// ============================================================ 그룹 관리 모달
-const gModal = $("modal-groups");
-function renderPalette() {
-  const wrap = $("g-palette");
-  wrap.innerHTML = GROUP_COLORS.map((c, i) =>
-    `<button type="button" class="swatch ${c === pickedGroupColor ? 'active' : ''}" data-color="${c}" style="background:${c}"></button>`
-  ).join("");
-  wrap.querySelectorAll(".swatch").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      pickedGroupColor = btn.dataset.color;
-      wrap.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s.dataset.color === pickedGroupColor));
-    });
-  });
-}
-function renderGroupsList() {
-  const box = $("g-list");
-  if (!groups.length) {
-    box.innerHTML = `<div style="color: var(--muted); font-size: 12px; padding: 6px 0">아직 생성된 그룹이 없습니다.</div>`;
-    return;
-  }
-  box.innerHTML = groups.map((g) => `
-    <div class="group-row" data-gid="${g.id}">
-      <span class="color-dot" style="background:${escapeHtml(g.color || '#888')}"></span>
-      <span class="gname">${escapeHtml(g.name)}</span>
-      <span class="gcount">${g.entry_count}개</span>
-      <button class="btn-icon" data-act="g-recolor" title="색상 변경">
-        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2a10 10 0 1 0 0 20 4 4 0 0 0 0-8 2 2 0 0 1 0-4h2a8 8 0 0 0-2-8z"/></svg>
-      </button>
-      <button class="btn-icon" data-act="g-rename" title="이름 변경">
-        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-      </button>
-      <button class="btn-icon" data-act="g-delete" title="삭제" style="color: var(--danger)">
-        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-      </button>
-    </div>
-  `).join("");
-}
-
-function openGroupsModal() {
-  $("g-name").value = "";
-  $("g-msg").textContent = ""; $("g-msg").className = "msg";
-  renderPalette();
-  renderGroupsList();
-  gModal.classList.add("show");
-  setTimeout(() => $("g-name").focus(), 50);
-}
-function closeGroupsModal() { gModal.classList.remove("show"); }
-$("group-mgr-btn").addEventListener("click", openGroupsModal);
-$("g-cancel").addEventListener("click", closeGroupsModal);
-gModal.addEventListener("click", (e) => { if (e.target === gModal) closeGroupsModal(); });
-
-$("g-add").addEventListener("click", async () => {
-  const name = $("g-name").value.trim();
-  const m = $("g-msg"); m.textContent = ""; m.className = "msg";
-  if (!name) { setMsgErr(m, "그룹 이름을 입력해 주세요."); return; }
-  try {
-    await invoke("create_group", { name, color: pickedGroupColor });
-    $("g-name").value = "";
-    await refreshList();
-    renderGroupsList();
-    toast(`그룹 "${name}" 추가됨`, "ok");
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-$("g-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("g-add").click(); });
-
-// g-list 위임: 이름 변경 / 색상 변경 / 삭제
-$("g-list").addEventListener("click", async (e) => {
-  const btn = e.target.closest("[data-act]"); if (!btn) return;
-  const row = btn.closest(".group-row");
-  const gid = parseInt(row.dataset.gid, 10);
-  const group = groups.find((g) => g.id === gid);
-  if (!group) return;
-  const act = btn.dataset.act;
-  if (act === "g-rename") {
-    const span = row.querySelector(".gname");
-    const original = group.name;
-    span.contentEditable = "true";
-    span.focus();
-    const range = document.createRange();
-    range.selectNodeContents(span);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    const finish = async (commit) => {
-      span.contentEditable = "false";
-      span.onblur = null; span.onkeydown = null;
-      const newName = span.textContent.trim();
-      if (commit && newName && newName !== original) {
-        try {
-          await invoke("rename_group", { groupId: gid, name: newName });
-          toast(`이름 변경: ${original} → ${newName}`, "ok");
-          await refreshList();
-          renderGroupsList();
-        } catch (err) { toast(String(err), "err"); span.textContent = original; }
-      } else {
-        span.textContent = original;
-      }
-    };
-    span.onblur = () => finish(true);
-    span.onkeydown = (ev) => {
-      if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
-      if (ev.key === "Escape") { finish(false); }
-    };
-  } else if (act === "g-delete") {
-    const ok = await showDialog({
-      title: "그룹 삭제",
-      bodyText: `"${group.name}" 그룹을 삭제합니다. 안에 있던 ${group.entry_count}개 항목은 미분류로 이동합니다.`,
-      primaryLabel: "삭제",
-      secondaryLabel: "취소",
-    });
-    if (!ok) return;
-    try {
-      await invoke("delete_group", { groupId: gid });
-      // 현재 보고 있던 그룹 필터가 삭제됐다면 전체로 되돌림
-      if (filter === `group:${gid}`) filter = "all";
-      await refreshList();
-      renderGroupsList();
-      toast(`그룹 삭제됨`, "ok");
-    } catch (err) { toast(String(err), "err"); }
-  } else if (act === "g-recolor") {
-    // 다음 색으로 순환
-    const idx = GROUP_COLORS.indexOf(group.color);
-    const next = GROUP_COLORS[(idx + 1 + GROUP_COLORS.length) % GROUP_COLORS.length];
-    try {
-      await invoke("set_group_color", { groupId: gid, color: next });
-      await refreshList();
-      renderGroupsList();
-    } catch (err) { toast(String(err), "err"); }
-  }
-});
-
-// ============================================================ 백업 / 복구
-let backupMode = "export"; // 'export' | 'import'
-const bkModal = $("modal-backup");
-function openBackupModal(mode) {
-  backupMode = mode;
-  $("bk-pw").value = "";
-  $("bk-msg").textContent = ""; $("bk-msg").className = "msg";
-  if (mode === "export") {
-    $("bk-title").textContent = "백업 내보내기";
-    $("bk-desc").innerHTML = `마스터 비밀번호로 봉인된 <code>.bpvault</code> 파일을 만듭니다. 비밀번호 외에는 어떤 정보도 평문으로 노출되지 않습니다.`;
-    $("bk-go").textContent = "내보내기";
-  } else {
-    $("bk-title").textContent = "백업에서 복구";
-    $("bk-desc").innerHTML = `선택한 <code>.bpvault</code> 파일의 비밀번호를 입력하세요. 자동 백업 · 업데이트 전 백업은 <b>그 백업을 만든 시점의 마스터 비밀번호</b>입니다. 현재 Vault 파일은 자동으로 <code>.bak</code> 으로 보존됩니다.`;
-    $("bk-go").textContent = "복구";
-  }
-  bkModal.classList.add("show");
-  setTimeout(() => $("bk-pw").focus(), 50);
-}
-function closeBackupModal() { bkModal.classList.remove("show"); }
-$("bk-cancel").addEventListener("click", closeBackupModal);
-bkModal.addEventListener("click", (e) => { if (e.target === bkModal) closeBackupModal(); });
-$("bk-pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("bk-go").click(); });
-
-$("backup-btn").addEventListener("click", () => openBackupModal("export"));
-$("restore-btn").addEventListener("click", () => openBackupModal("import"));
-
-// ============================================================ CSV 가져오기
-const csvModal = $("modal-csv");
-function openCsvModal() {
-  $("csv-input").value = "";
-  $("csv-msg").textContent = ""; $("csv-msg").className = "msg";
-  csvModal.classList.add("show");
-  setTimeout(() => $("csv-input").focus(), 50);
-}
-$("csv-btn").addEventListener("click", openCsvModal);
-$("csv-cancel").addEventListener("click", () => csvModal.classList.remove("show"));
-csvModal.addEventListener("click", (e) => { if (e.target === csvModal) csvModal.classList.remove("show"); });
-$("csv-go").addEventListener("click", async () => {
-  const text = $("csv-input").value;
-  const m = $("csv-msg"); m.textContent = ""; m.className = "msg";
-  if (!text.trim()) return setMsgErr(m, "CSV 내용을 붙여 넣어 주세요.");
-  m.textContent = "가져오는 중…";
-  try {
-    const r = await invoke("import_csv", { csvText: text });
-    csvModal.classList.remove("show");
-    const groupNote = r.created_groups ? ` · 새 그룹 ${r.created_groups}` : "";
-    let body = `${r.imported}개 추가${groupNote}` +
-               (r.duplicates ? ` · 중복 ${r.duplicates} 건너뜀` : "") +
-               (r.skipped ? ` · 오류로 건너뜀 ${r.skipped}` : "");
-    if (r.errors && r.errors.length) {
-      console.warn("CSV import errors:", r.errors);
-      body += ` (오류 ${r.errors.length}건은 콘솔 참고)`;
-    }
-    toast(body, "ok");
-    notify("BoxPassword", body);
-    await refreshList();
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-
 // ============================================================ 휴지통
 async function openTrash() {
   setViewMode("trash");
   const box = $("trash-content");
-  box.innerHTML = `<div class="health-empty">불러오는 중…</div>`;
+  box.innerHTML = `<div class="ag-page-header"><div class="ag-page-header__title"><h1>휴지통</h1></div></div><div class="ag-card"><div class="ag-skeleton-card"><div class="ag-skeleton"></div><div class="ag-skeleton"></div><div class="ag-skeleton"></div></div></div>`;
   let items = [];
   try { items = await invoke("list_trash"); }
   catch (e) {
-    box.innerHTML = `<div class="health-empty" style="color: var(--danger)">${escapeHtml(String(e))}</div>`;
+    box.innerHTML = `<div class="ag-empty ag-empty--error"><span class="ag-empty__icon"><i class="ph ph-warning-circle"></i></span><div class="ag-empty__title">휴지통을 불러오지 못했습니다</div><p>${esc(errOf(e))}</p><div class="ag-empty__actions"><button class="ag-btn ag-btn--outline ag-btn--sm" type="button" id="trash-retry">다시 시도</button></div></div>`;
+    $("trash-retry").onclick = openTrash;
     return;
   }
-  $("count-trash").textContent = items.length ? items.length : "";
-  const rows = items.map((t) => `
-    <div class="health-row" style="cursor: default">
-      <span>${escapeHtml(t.title)}</span>
-      <span class="meta">${escapeHtml(t.username || t.url || "")} · ${escapeHtml(new Date(t.deleted_at).toLocaleString("ko-KR"))}</span>
-      <button class="btn-tiny" data-trash-restore="${escapeHtml(t.id)}">복원</button>
-      <button class="btn-tiny" data-trash-purge="${escapeHtml(t.id)}" style="color: var(--danger)">영구 삭제</button>
-    </div>`).join("");
+  trashCount = items.length;
+  $("count-trash").textContent = trashCount; $("count-trash").hidden = !trashCount;
+  const days = appSettings?.trash_retention_days ?? 30;
   box.innerHTML = `
-    <div class="health-section">
-      <h3>휴지통 <span class="chip">${items.length}</span>
-        ${items.length ? `<button class="btn-tiny" id="trash-empty" style="margin-left:auto; color: var(--danger)">비우기</button>` : ""}
-      </h3>
-      ${items.length ? rows : `<div class="health-empty">휴지통이 비어 있습니다.</div>`}
-      <div class="health-empty">보관 기간이 지난 항목은 잠금 해제 때 자동으로 영구 삭제됩니다(설정에서 변경).</div>
-    </div>`;
+    <div class="ag-page-header">
+      <div class="ag-page-header__title"><h1>휴지통</h1><p class="ag-text-2">지운 항목은 ${days}일 동안 여기 남고, 그 뒤 잠금 해제 때 영구 삭제됩니다.</p></div>
+      <div class="ag-page-header__actions">${items.length ? '<button class="ag-btn ag-btn--outline ag-btn--danger" type="button" id="trash-empty"><i class="ph ph-trash"></i>비우기</button>' : ""}</div>
+    </div>
+    ${items.length ? `
+    <section class="ag-card ag-card--flush">
+      <div class="ag-table-wrap">
+        <table class="ag-table ag-table--dense">
+          <thead><tr><th>항목</th><th>지운 때</th><th class="ag-th--actions"><span class="ag-sr-only">작업</span></th></tr></thead>
+          <tbody>${items.map((t) => `
+            <tr>
+              <td><div class="bp-item"><span class="ag-avatar ag-avatar--sm ag-avatar--neutral">${initialOf(t.title)}</span><div class="bp-item__body"><div class="bp-item__title"><span>${esc(t.title)}</span></div><div class="bp-item__sub">${esc(t.username || t.url || "")}</div></div></div></td>
+              <td class="ag-num ag-text-2">${esc(fmtDate(t.deleted_at))}</td>
+              <td class="ag-td--actions"><div class="ag-cluster ag-cluster--nowrap">
+                <button class="ag-btn ag-btn--outline ag-btn--sm" type="button" data-trash-restore="${esc(t.id)}"><i class="ph ph-arrow-u-up-left"></i>복원</button>
+                <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--danger ag-btn--sm" type="button" data-trash-purge="${esc(t.id)}" aria-label="영구 삭제" data-tip="영구 삭제"><i class="ph ph-trash"></i></button>
+              </div></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>` : `<div class="ag-empty"><span class="ag-empty__icon"><i class="ph ph-trash"></i></span><div class="ag-empty__title">휴지통이 비어 있습니다</div><p>지운 항목이 여기에 모입니다.</p></div>`}`;
   box.onclick = async (ev) => {
     const r = ev.target.closest("[data-trash-restore]");
     const p = ev.target.closest("[data-trash-purge]");
@@ -1011,47 +929,362 @@ async function openTrash() {
       if (r) {
         await invoke("restore_entry", { entryId: r.dataset.trashRestore });
         toast("복원했습니다", "ok");
-        await refreshList();
-        await openTrash();
+        await refreshList(); await openTrash();
       } else if (p) {
-        const ok = await showDialog({
-          title: "영구 삭제",
-          bodyText: "버전 이력을 포함해 영구 삭제합니다. 되돌릴 수 없습니다.",
-          primaryLabel: "영구 삭제", secondaryLabel: "취소",
-        });
-        if (!ok) return;
+        if (!(await showDialog({ title: "영구 삭제", bodyText: "비밀번호 이력까지 모두 지웁니다. 되돌릴 수 없습니다.", primaryLabel: "영구 삭제", secondaryLabel: "취소", danger: true }))) return;
         await invoke("purge_entry", { entryId: p.dataset.trashPurge });
         toast("영구 삭제했습니다", "ok");
         await openTrash();
       } else if (all) {
-        const ok = await showDialog({
-          title: "휴지통 비우기",
-          bodyText: `휴지통의 ${items.length}개 항목을 버전 이력과 함께 영구 삭제합니다. 되돌릴 수 없습니다.`,
-          primaryLabel: "비우기", secondaryLabel: "취소",
-        });
-        if (!ok) return;
-        const n = await invoke("empty_trash");
-        toast(`${n}개 영구 삭제`, "ok");
+        if (!(await showDialog({ title: "휴지통 비우기", bodyText: `${items.length}개 항목을 이력과 함께 영구 삭제합니다. 되돌릴 수 없습니다.`, primaryLabel: "비우기", secondaryLabel: "취소", danger: true }))) return;
+        toast(`${await invoke("empty_trash")}개를 영구 삭제했습니다`, "ok");
         await openTrash();
       }
-    } catch (e) { toast(String(e), "err"); }
+    } catch (e) { toast(errOf(e), "err"); }
   };
 }
-$("trash-btn").addEventListener("click", openTrash);
-$("error-restore").addEventListener("click", () => openBackupModal("import"));
 
-// ============================================================ 앱 설정(백엔드 저장) — 자동 백업 · 휴지통 · 업데이트
-let appSettings = null;
-function fmtTime(iso) {
-  if (!iso) return "없음";
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString("ko-KR") : "없음";
+// ============================================================ 새 항목
+function openNewModal() {
+  if (!isUnlockedView()) return;
+  ["m-title", "m-username", "m-url", "m-secret", "m-notes"].forEach((id) => { $(id).value = ""; });
+  $("m-secret").type = "password"; $("m-reveal").setAttribute("aria-pressed", "false"); $("m-reveal").innerHTML = '<i class="ph ph-eye"></i>';
+  $("m-rotation").value = "90";
+  clearError($("m-msg"));
+  renderStrength($("m-strength"), null);
+  $("candidates").innerHTML = "";
+  const defaultGroup = filter.startsWith("group:") ? parseInt(filter.split(":")[1], 10) : null;
+  $("m-group").innerHTML = `<option value="">그룹 없음</option>` +
+    groups.map((g) => `<option value="${g.id}" ${g.id === defaultGroup ? "selected" : ""}>${esc(g.name)}</option>`).join("");
+  openDialog("modal-new");
+  setTimeout(() => $("m-title").focus(), 30);
 }
+$("new-btn").addEventListener("click", openNewModal);
+$("empty-new").addEventListener("click", openNewModal);
+bindReveal("m-reveal", "m-secret");
+bindStrength("m-secret", "m-strength");
+
+$("m-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const title = $("m-title").value.trim(), secret = $("m-secret").value;
+  const m = $("m-msg"); clearError(m);
+  if (!title) return showError(m, "이름을 입력하세요.");
+  if (!secret) return showError(m, "비밀번호를 입력하거나 생성하세요.");
+  try {
+    const id = await invoke("create_entry", {
+      title, username: $("m-username").value.trim() || null, url: $("m-url").value.trim() || null, secret,
+    });
+    if ($("m-group").value) await invoke("assign_entry_group", { entryId: id, groupId: parseInt($("m-group").value, 10) });
+    if ($("m-notes").value.trim()) await invoke("set_entry_notes", { entryId: id, notes: $("m-notes").value });
+    if ($("m-rotation").value) await invoke("set_rotation_days", { entryId: id, days: parseInt($("m-rotation").value, 10) });
+    $("m-secret").value = ""; $("m-notes").value = "";
+    closeDialog("modal-new");
+    selectedId = id;
+    await refreshList();
+    toast("항목을 추가했습니다", "ok");
+  } catch (e) { showError(m, errOf(e)); }
+});
+
+// ---- 생성기 ----
+let genMode = "Random";
+function setGenMode(mode) {
+  genMode = mode;
+  $("tab-random").classList.toggle("is-active", mode === "Random");
+  $("tab-passphrase").classList.toggle("is-active", mode === "Passphrase");
+  $("random-controls").hidden = mode !== "Random";
+  $("passphrase-controls").hidden = mode !== "Passphrase";
+}
+$("tab-random").addEventListener("click", () => setGenMode("Random"));
+$("tab-passphrase").addEventListener("click", () => setGenMode("Passphrase"));
+[["gen-length", "gen-length-val"], ["gen-repeat", "gen-repeat-val"], ["gen-words", "gen-words-val"], ["cp-len", "cp-len-val"]]
+  .forEach(([s, l]) => { const el = $(s), sync = () => { $(l).textContent = el.value; }; el.addEventListener("input", sync); sync(); });
+
+function buildPolicy() {
+  const mode = genMode === "Random"
+    ? { kind: "Random" }
+    : { kind: "Passphrase", words: parseInt($("gen-words").value, 10), separator: $("gen-sep").value || "-", capitalize: $("gen-cap").checked };
+  return {
+    name: "ui", length: parseInt($("gen-length").value, 10),
+    lower: $("gen-lower").checked, upper: $("gen-upper").checked, digit: $("gen-digit").checked, symbol: $("gen-symbol").checked,
+    symbol_set: null, exclude_chars: "", require_each_class: $("gen-each").checked, readable: $("gen-readable").checked,
+    max_repeat: parseInt($("gen-repeat").value, 10), dictionary_block: true, mode,
+  };
+}
+function quickPolicy(length) {
+  return {
+    name: "quick", length, lower: true, upper: true, digit: true, symbol: true, symbol_set: null, exclude_chars: "",
+    require_each_class: true, readable: true, max_repeat: 2, dictionary_block: true, mode: { kind: "Random" },
+  };
+}
+function renderCandidates(boxId, items, onPick) {
+  const box = $(boxId);
+  box.innerHTML = items.map((c, i) => `
+    <div class="ag-list__item bp-candidate">
+      <span class="bp-candidate__pw">${esc(c.password)}</span>
+      <span class="ag-badge ag-badge--sm ${c.strength.score <= 1 ? "ag-badge--crit" : c.strength.score === 2 ? "ag-badge--warn" : "ag-badge--good"}">${esc(c.strength.label)}</span>
+      <button class="ag-btn ag-btn--outline ag-btn--sm" type="button" data-pick="${i}">사용</button>
+    </div>`).join("");
+  box.onclick = (e) => { const b = e.target.closest("[data-pick]"); if (b) onPick(items[parseInt(b.dataset.pick, 10)].password); };
+}
+async function pickInto(inputId, strengthId, pw) {
+  $(inputId).value = pw;
+  $(inputId).dispatchEvent(new Event("input"));
+  try { renderStrength($(strengthId), await invoke("estimate_strength", { password: pw })); } catch (_) {}
+}
+$("gen-btn").addEventListener("click", async () => {
+  try {
+    const items = await invoke("generate_passwords", { policy: buildPolicy(), count: 5 });
+    renderCandidates("candidates", items, (pw) => pickInto("m-secret", "m-strength", pw));
+  } catch (e) { toast(errOf(e), "err"); }
+});
+$("m-gen-quick").addEventListener("click", async () => {
+  try {
+    const [c] = await invoke("generate_passwords", { policy: buildPolicy(), count: 1 });
+    $("m-secret").type = "text"; $("m-reveal").setAttribute("aria-pressed", "true"); $("m-reveal").innerHTML = '<i class="ph ph-eye-slash"></i>';
+    await pickInto("m-secret", "m-strength", c.password);
+  } catch (e) { toast(errOf(e), "err"); }
+});
+
+// ============================================================ 비밀번호 변경
+function openChangeModal() {
+  if (!currentEntry) return;
+  $("cp-sub").textContent = `${currentEntry.title} — 이전 값은 이력에 남습니다.`;
+  $("cp-secret").value = ""; $("cp-secret").type = "password";
+  $("cp-reveal").setAttribute("aria-pressed", "false"); $("cp-reveal").innerHTML = '<i class="ph ph-eye"></i>';
+  $("cp-reason").value = "";
+  clearError($("cp-msg"));
+  renderStrength($("cp-strength"), null);
+  $("cp-candidates").innerHTML = "";
+  openDialog("modal-change");
+  setTimeout(() => $("cp-secret").focus(), 30);
+}
+bindReveal("cp-reveal", "cp-secret");
+bindStrength("cp-secret", "cp-strength");
+$("cp-gen-btn").addEventListener("click", async () => {
+  try {
+    const items = await invoke("generate_passwords", { policy: quickPolicy(parseInt($("cp-len").value, 10)), count: 5 });
+    renderCandidates("cp-candidates", items, (pw) => pickInto("cp-secret", "cp-strength", pw));
+  } catch (e) { toast(errOf(e), "err"); }
+});
+$("cp-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (!currentEntry) return;
+  const m = $("cp-msg"); clearError(m);
+  const secret = $("cp-secret").value;
+  if (!secret) return showError(m, "새 비밀번호를 입력하세요.");
+  try {
+    const newV = await invoke("update_secret", { entryId: currentEntry.id, newSecret: secret, reason: $("cp-reason").value.trim() || null });
+    $("cp-secret").value = "";
+    closeDialog("modal-change");
+    toast(`v${newV} 로 바꿨습니다`, "ok");
+    await refreshList();
+  } catch (e) { showError(m, errOf(e)); }
+});
+
+// ============================================================ TOTP 설정
+function openTotpModal() {
+  if (!currentEntry) return;
+  $("totp-input").value = "";
+  clearError($("totp-msg"));
+  openDialog("modal-totp");
+  setTimeout(() => $("totp-input").focus(), 30);
+}
+$("totp-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (!currentEntry) return;
+  const input = $("totp-input").value.trim(), m = $("totp-msg"); clearError(m);
+  if (!input) return showError(m, "otpauth URL 또는 base32 시크릿을 입력하세요.");
+  try {
+    await invoke("set_entry_totp", { entryId: currentEntry.id, input });
+    $("totp-input").value = "";
+    closeDialog("modal-totp");
+    toast("2단계 인증을 설정했습니다", "ok");
+    await refreshList();
+  } catch (e) { showError(m, errOf(e)); }
+});
+
+// ============================================================ 그룹 관리
+function renderPalette() {
+  const wrap = $("g-palette");
+  wrap.innerHTML = GROUP_COLORS.map((c) =>
+    `<button type="button" class="bp-swatch" role="radio" data-dot="${c}" data-color="${c}" aria-pressed="${c === pickedGroupColor}" aria-checked="${c === pickedGroupColor}" aria-label="색 ${c}"></button>`).join("");
+  paint(wrap);
+}
+$("g-palette").addEventListener("click", (e) => {
+  const b = e.target.closest(".bp-swatch"); if (!b) return;
+  pickedGroupColor = b.dataset.color;
+  $("g-palette").querySelectorAll(".bp-swatch").forEach((s) => {
+    const on = s.dataset.color === pickedGroupColor;
+    s.setAttribute("aria-pressed", String(on)); s.setAttribute("aria-checked", String(on));
+  });
+});
+function renderGroupsList() {
+  const box = $("g-list");
+  if (!groups.length) {
+    box.innerHTML = `<div class="ag-empty ag-empty--sm"><span class="ag-empty__icon"><i class="ph ph-folders"></i></span><div class="ag-empty__title">그룹이 없습니다</div><p>업무 · 금융 · 가족처럼 묶어 두면 찾기 쉽습니다.</p></div>`;
+    return;
+  }
+  box.innerHTML = groups.map((g) => `
+    <div class="ag-list__item" data-gid="${g.id}">
+      <span class="ag-list__label"><i class="ph-fill ph-folder-simple bp-group-icon" data-dot="${esc(g.color || "#8a8f98")}"></i><span class="bp-gname">${esc(g.name)}</span></span>
+      <span class="ag-cluster ag-cluster--nowrap">
+        <span class="ag-text-xs ag-text-3">${g.entry_count}개</span>
+        <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-gact="recolor" aria-label="색 바꾸기" data-tip="색 바꾸기"><i class="ph ph-palette"></i></button>
+        <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--sm" type="button" data-gact="rename" aria-label="이름 바꾸기" data-tip="이름 바꾸기"><i class="ph ph-pencil-simple"></i></button>
+        <button class="ag-btn ag-btn--icon ag-btn--ghost ag-btn--danger ag-btn--sm" type="button" data-gact="delete" aria-label="삭제" data-tip="삭제"><i class="ph ph-trash"></i></button>
+      </span>
+    </div>`).join("");
+  paint(box);
+}
+function openGroupsModal() {
+  $("g-name").value = ""; clearError($("g-msg"));
+  renderPalette(); renderGroupsList();
+  openDialog("modal-groups");
+  setTimeout(() => $("g-name").focus(), 30);
+}
+$("group-mgr-btn").addEventListener("click", openGroupsModal);
+$("g-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const name = $("g-name").value.trim(), m = $("g-msg"); clearError(m);
+  if (!name) return showError(m, "그룹 이름을 입력하세요.");
+  try {
+    await invoke("create_group", { name, color: pickedGroupColor });
+    $("g-name").value = "";
+    await refreshList(); renderGroupsList();
+    toast(`그룹 "${name}" 을(를) 만들었습니다`, "ok");
+  } catch (e) { showError(m, errOf(e)); }
+});
+$("g-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-gact]"); if (!btn) return;
+  const gid = parseInt(btn.closest("[data-gid]").dataset.gid, 10);
+  const group = groups.find((g) => g.id === gid); if (!group) return;
+  try {
+    if (btn.dataset.gact === "rename") {
+      const ok = await showDialog({
+        title: "그룹 이름 바꾸기",
+        bodyHtml: `<div class="ag-field"><label class="ag-label" for="gr-name">이름</label><input class="ag-input" id="gr-name" value="${esc(group.name)}" /></div>`,
+        primaryLabel: "저장", secondaryLabel: "취소",
+        validate: () => ($("gr-name").value.trim() ? null : "이름을 입력하세요"),
+      });
+      if (!ok) { openDialog("modal-groups"); return; }
+      await invoke("rename_group", { groupId: gid, name: $("gr-name").value.trim() });
+      await refreshList(); renderGroupsList(); openDialog("modal-groups");
+    } else if (btn.dataset.gact === "delete") {
+      const ok = await showDialog({
+        title: "그룹 삭제",
+        bodyText: `"${group.name}" 그룹을 지웁니다. 안에 있던 ${group.entry_count}개 항목은 미분류로 옮겨집니다.`,
+        primaryLabel: "삭제", secondaryLabel: "취소", danger: true,
+      });
+      if (ok) {
+        await invoke("delete_group", { groupId: gid });
+        if (filter === `group:${gid}`) filter = "all";
+        await refreshList(); renderGroupsList();
+        toast("그룹을 지웠습니다", "ok");
+      }
+      openDialog("modal-groups");
+    } else if (btn.dataset.gact === "recolor") {
+      const idx = GROUP_COLORS.indexOf(group.color);
+      await invoke("set_group_color", { groupId: gid, color: GROUP_COLORS[(idx + 1) % GROUP_COLORS.length] });
+      await refreshList(); renderGroupsList();
+    }
+  } catch (err) { toast(errOf(err), "err"); }
+});
+
+// ============================================================ 백업 · 복구
+let backupMode = "export";
+function openBackupModal(mode) {
+  backupMode = mode;
+  $("bk-pw").value = ""; clearError($("bk-msg"));
+  const exp = mode === "export";
+  $("bk-title").textContent = exp ? "백업 내보내기" : "백업에서 복구";
+  $("bk-desc").textContent = exp
+    ? "입력한 비밀번호로 봉인한 .bpvault 파일을 만듭니다."
+    : "고른 .bpvault 파일로 현재 Vault 를 바꿉니다.";
+  $("bk-label").textContent = exp ? "봉인할 비밀번호 (보통 마스터 비밀번호)" : "백업 파일의 비밀번호";
+  $("bk-note").hidden = exp;
+  $("bk-go").textContent = exp ? "파일 저장…" : "파일 고르기…";
+  openDialog("modal-backup");
+  setTimeout(() => $("bk-pw").focus(), 30);
+}
+$("backup-btn").addEventListener("click", () => openBackupModal("export"));
+$("restore-btn").addEventListener("click", () => openBackupModal("import"));
+$("error-restore").addEventListener("click", () => openBackupModal("import"));
+$("bk-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const pw = $("bk-pw").value, m = $("bk-msg"); clearError(m);
+  if (!pw) return showError(m, "비밀번호를 입력하세요.");
+  try {
+    if (backupMode === "export") {
+      const res = await invoke("export_vault", { password: pw });
+      closeDialog("modal-backup");
+      toast(res ? `백업을 저장했습니다 — ${res.path}` : "저장을 취소했습니다", res ? "ok" : "info");
+    } else {
+      const res = await invoke("import_vault", { password: pw });
+      closeDialog("modal-backup");
+      if (res) {
+        toast(`복구했습니다${res.backup_kept_at ? ` — 이전 파일 ${res.backup_kept_at}` : ""}. 마스터 비밀번호로 잠금을 해제하세요.`, "ok");
+        await refreshStatus();
+      } else toast("선택을 취소했습니다");
+    }
+  } catch (e) { showError(m, errOf(e)); }
+});
+
+// ============================================================ CSV
+function openCsvModal() {
+  $("csv-input").value = ""; clearError($("csv-msg"));
+  openDialog("modal-csv");
+  setTimeout(() => $("csv-input").focus(), 30);
+}
+$("csv-btn").addEventListener("click", openCsvModal);
+$("csv-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const text = $("csv-input").value, m = $("csv-msg"); clearError(m);
+  if (!text.trim()) return showError(m, "CSV 내용을 붙여 넣으세요.");
+  $("csv-go").disabled = true;
+  try {
+    const r = await invoke("import_csv", { csvText: text });
+    $("csv-input").value = "";
+    closeDialog("modal-csv");
+    const parts = [`${r.imported}개 추가`];
+    if (r.created_groups) parts.push(`새 그룹 ${r.created_groups}`);
+    if (r.duplicates) parts.push(`중복 ${r.duplicates} 건너뜀`);
+    if (r.skipped) parts.push(`오류로 건너뜀 ${r.skipped}`);
+    if (r.errors?.length) console.warn("CSV import errors:", r.errors);
+    toast(parts.join(" · "), "ok");
+    notify("BoxPassword", parts.join(" · "));
+    await refreshList();
+  } catch (e) { showError(m, errOf(e)); }
+  finally { $("csv-go").disabled = false; }
+});
+
+// ============================================================ 설정 — 로컬(UI) 값
+const PREFS_KEY = "boxpassword.prefs.v1";
+const DEFAULT_PREFS = { autoLockMs: 5 * 60 * 1000, lockOnBlur: false, lockOnSleep: true, notifications: true, clipboardMs: 30_000 };
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "null");
+    if (!p) return { ...DEFAULT_PREFS };
+    return {
+      autoLockMs: Number.isFinite(p.autoLockMs) ? p.autoLockMs : DEFAULT_PREFS.autoLockMs,
+      lockOnBlur: !!p.lockOnBlur,
+      lockOnSleep: p.lockOnSleep !== undefined ? !!p.lockOnSleep : true,
+      notifications: p.notifications !== undefined ? !!p.notifications : true,
+      clipboardMs: Number.isFinite(p.clipboardMs) && p.clipboardMs >= 1000 ? p.clipboardMs : 30_000,
+    };
+  } catch { return { ...DEFAULT_PREFS }; }
+}
+function savePrefs(p) {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); }
+  catch (e) { toast("설정 저장 실패: " + errOf(e), "err"); }
+}
+let prefs = loadPrefs();
+function setMsg(text) { $("set-msg").textContent = text || ""; }
+
+// ---- 설정 — 백엔드(app_settings) 값 ----
+let appSettings = null;
 function selectValue(sel, value) {
   if (![...sel.options].some((o) => o.value === String(value))) {
-    const o = document.createElement("option");
-    o.value = String(value); o.textContent = String(value);
-    sel.appendChild(o);
+    const o = document.createElement("option"); o.value = String(value); o.textContent = String(value); sel.appendChild(o);
   }
   sel.value = String(value);
 }
@@ -1061,9 +1294,10 @@ function renderAppSettings(v) {
   selectValue($("set-backup-interval"), v.backup_interval_days);
   selectValue($("set-backup-keep"), v.backup_keep);
   selectValue($("set-trash-days"), v.trash_retention_days);
-  $("set-backup-dir").textContent = v.backup_dir_effective;
-  $("set-backup-last").textContent = fmtTime(v.backup_last_at);
+  $("set-backup-dir").value = v.backup_dir_effective;
+  $("set-backup-last").textContent = v.backup_last_at ? fmtDate(v.backup_last_at) : "없음";
   $("set-update-auto").checked = !!v.update_auto_check;
+  ["set-backup-interval", "set-backup-keep"].forEach((id) => { $(id).disabled = !v.backup_auto; });
 }
 async function loadAppSettings() {
   try { renderAppSettings(await invoke("get_settings")); }
@@ -1072,473 +1306,212 @@ async function loadAppSettings() {
 async function saveAppSettings(patch, okText) {
   if (!appSettings) return;
   const next = {
-    update_auto_check: appSettings.update_auto_check,
-    update_skip_version: appSettings.update_skip_version ?? null,
-    backup_auto: appSettings.backup_auto,
-    backup_dir: appSettings.backup_dir ?? null,
-    backup_interval_days: appSettings.backup_interval_days,
-    backup_keep: appSettings.backup_keep,
-    backup_last_at: appSettings.backup_last_at ?? null,
-    trash_retention_days: appSettings.trash_retention_days,
+    update_auto_check: appSettings.update_auto_check, update_skip_version: appSettings.update_skip_version ?? null,
+    backup_auto: appSettings.backup_auto, backup_dir: appSettings.backup_dir ?? null,
+    backup_interval_days: appSettings.backup_interval_days, backup_keep: appSettings.backup_keep,
+    backup_last_at: appSettings.backup_last_at ?? null, trash_retention_days: appSettings.trash_retention_days,
     ...patch,
   };
-  const m = $("set-msg");
-  try {
-    renderAppSettings(await invoke("set_settings", { settings: next }));
-    if (okText) { m.textContent = okText; m.className = "msg ok"; }
-  } catch (e) { m.textContent = String(e); m.className = "msg err"; }
-}
-$("set-backup-auto").addEventListener("change", (e) =>
-  saveAppSettings({ backup_auto: e.target.checked }, e.target.checked ? "자동 백업: 켬" : "자동 백업: 끔"));
-$("set-backup-interval").addEventListener("change", (e) =>
-  saveAppSettings({ backup_interval_days: parseInt(e.target.value, 10) }, "자동 백업 주기를 바꿨습니다"));
-$("set-backup-keep").addEventListener("change", (e) =>
-  saveAppSettings({ backup_keep: parseInt(e.target.value, 10) }, "보관 개수를 바꿨습니다(다음 백업 때 정리)"));
-$("set-trash-days").addEventListener("change", (e) =>
-  saveAppSettings({ trash_retention_days: parseInt(e.target.value, 10) }, "휴지통 보관 기간을 바꿨습니다"));
-$("set-update-auto").addEventListener("change", (e) =>
-  saveAppSettings({ update_auto_check: e.target.checked }, e.target.checked ? "업데이트 자동 확인: 켬" : "업데이트 자동 확인: 끔"));
-$("set-backup-pick").addEventListener("click", async () => {
-  try {
-    const dir = await invoke("pick_backup_dir");
-    if (dir) await saveAppSettings({ backup_dir: dir }, "백업 폴더를 바꿨습니다");
-  } catch (e) { toast(String(e), "err"); }
-});
-$("set-backup-reset").addEventListener("click", () =>
-  saveAppSettings({ backup_dir: null }, "기본 백업 폴더로 되돌렸습니다"));
-$("set-backup-open").addEventListener("click", async () => {
-  try { await invoke("open_backup_dir"); } catch (e) { toast(String(e), "err"); }
-});
-$("set-backup-now").addEventListener("click", async () => {
-  const m = $("set-msg");
-  m.textContent = "백업 중…"; m.className = "msg";
-  try {
-    const r = await invoke("backup_now");
-    m.textContent = `백업했습니다: ${r.path}`; m.className = "msg ok";
-    await loadAppSettings();
-  } catch (e) { m.textContent = String(e); m.className = "msg err"; }
-});
-
-// ============================================================ 업데이트
-let lastUpdateInfo = null;
-let shownUpdateVersion = null;
-
-function updateNotesHtml(info) {
-  const notes = (info.notes || "").trim();
-  if (!notes) return "";
-  return `<div style="margin-top: 10px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; font-size: 12px; color: var(--fg-dim); background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px">${escapeHtml(notes)}</div>`;
+  try { renderAppSettings(await invoke("set_settings", { settings: next })); if (okText) setMsg(okText); }
+  catch (e) { setMsg(""); toast(errOf(e), "err"); }
 }
 
-async function showUpdateDialog(info) {
-  const res = await showDialog({
-    title: `새 버전 ${info.version}`,
-    bodyHtml: `<p style="margin: 0">현재 v${escapeHtml(info.current_version)} → <b>v${escapeHtml(info.version)}</b></p>
-      ${updateNotesHtml(info)}
-      <p style="margin: 10px 0 0; color: var(--muted); font-size: 11px">
-        설치 전에 Vault 백업을 자동으로 만들고(백업 폴더, <code>pre-${escapeHtml(info.version)}</code>), 잠근 뒤 설치 · 재시작합니다.
-        macOS 에서 업데이트 후 키체인 접근 확인 창이 뜨면 「항상 허용」을 누르세요(자동 잠금 해제가 꺼졌다면 설정에서 다시 켜면 됩니다).
-      </p>`,
-    primaryLabel: "지금 설치",
-    secondaryLabel: "나중에",
-    tertiaryLabel: "이 버전 건너뛰기",
-  });
-  if (res === "tertiary") {
-    try {
-      await invoke("update_skip", { version: info.version });
-      toast(`v${info.version} 알림을 건너뜁니다(설정에서 직접 확인하면 다시 보입니다)`, "ok");
-    } catch (e) { toast(String(e), "err"); }
-    return;
-  }
-  if (res !== true) return;
-  installUpdate(info);
-}
-
-async function installUpdate(info) {
-  showDialog({
-    title: `v${info.version} 설치 중`,
-    bodyHtml: `<p style="margin: 0" id="upd-progress">다운로드 준비 중…</p>
-      <p style="margin: 8px 0 0; color: var(--muted); font-size: 11px">끝나면 앱이 다시 시작됩니다. Windows 는 설치 창이 잠깐 보입니다.</p>`,
-  });
-  try {
-    await invoke("update_install");
-  } catch (e) {
-    $("modal-dialog").classList.remove("show");
-    await showDialog({ title: "업데이트를 설치하지 못했습니다", bodyText: String(e), primaryLabel: "확인" });
-  }
-}
-
-async function checkForUpdate(showResult) {
-  const st = $("set-update-state");
-  if (st) st.textContent = "확인 중…";
-  try {
-    const info = await invoke("update_check");
-    lastUpdateInfo = info;
-    if (info.available) {
-      if (st) st.textContent = `새 버전 ${info.version} 있음`;
-      shownUpdateVersion = info.version;
-      showUpdateDialog(info);
-    } else {
-      if (st) st.textContent = "최신 버전입니다";
-      if (showResult) toast("최신 버전입니다", "ok");
-    }
-  } catch (e) {
-    if (st) st.textContent = "확인 실패";
-    if (showResult) toast(String(e), "err");
-  }
-}
-$("set-update-check").addEventListener("click", () => checkForUpdate(true));
-$("error-update").addEventListener("click", () => checkForUpdate(true));
-
-// ============================================================ 자동 잠금
-const PREFS_KEY = "boxpassword.prefs.v1";
-const DEFAULT_PREFS = {
-  autoLockMs: 5 * 60 * 1000,
-  lockOnBlur: false,
-  lockOnSleep: true,
-  notifications: true,
-  clipboardMs: 30_000,
-};
-
-function loadPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    const p = JSON.parse(raw);
-    return {
-      autoLockMs: Number.isFinite(p.autoLockMs) ? p.autoLockMs : DEFAULT_PREFS.autoLockMs,
-      lockOnBlur: !!p.lockOnBlur,
-      lockOnSleep: p.lockOnSleep !== undefined ? !!p.lockOnSleep : DEFAULT_PREFS.lockOnSleep,
-      notifications: p.notifications !== undefined ? !!p.notifications : DEFAULT_PREFS.notifications,
-      clipboardMs: Number.isFinite(p.clipboardMs) && p.clipboardMs >= 1000
-        ? p.clipboardMs
-        : DEFAULT_PREFS.clipboardMs,
-    };
-  } catch { return { ...DEFAULT_PREFS }; }
-}
-function savePrefs(p) {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
-  } catch (e) {
-    console.error("[BoxPassword] savePrefs failed:", e);
-    toast("설정 저장 실패: " + (e?.message || e), "err");
-  }
-}
-let prefs = loadPrefs();
-
-let lastActivityAt = Date.now();
-
-function isUnlockedView() {
-  return !$("view-unlocked").classList.contains("hidden");
-}
-
-// 비활동 · 슬립 잠금은 백엔드 감시 스레드가 판단합니다(창이 숨겨져 웹뷰 타이머가 멈춰도 동작).
-// UI 는 정책을 넘기고, 활동을 알리고, 카운트다운만 그립니다.
-function pushLockPolicy() {
-  invoke("set_lock_policy", {
-    policy: { auto_lock_ms: prefs.autoLockMs || 0, lock_on_sleep: !!prefs.lockOnSleep },
-  }).catch(() => {});
-  lastActivityAt = Date.now();
-}
-// 호환용 이름 — 기존 호출부(잠금 해제 직후 등)에서 카운트다운을 다시 시작합니다.
-function scheduleAutoLock() { lastActivityAt = Date.now(); }
-function clearInactivityTimer() {}
-
-function closeAllModals() {
-  ["modal-new", "modal-change", "modal-backup", "modal-dialog", "modal-settings"]
-    .forEach((id) => $(id)?.classList.remove("show"));
-}
-
-async function triggerAutoLock() {
-  if (!isUnlockedView()) return;
-  try {
-    await invoke("lock_vault");
-    selectedId = null;
-    closeAllModals();
-    toast("잠금되었습니다", "ok");
-    await refreshStatus();
-  } catch (e) { toast("잠금 실패: " + e, "err"); }
-}
-
-let lastActivitySentAt = 0;
-function noteActivity() {
-  lastActivityAt = Date.now();
-  if (!isUnlockedView()) return;
-  // 백엔드 알림은 5초에 한 번만.
-  if (lastActivityAt - lastActivitySentAt >= 5000) {
-    lastActivitySentAt = lastActivityAt;
-    invoke("note_activity").catch(() => {});
-  }
-}
-
-// 사용자 활동 이벤트들 — passive로 등록해 스크롤 성능 영향 없음.
-["mousemove", "mousedown", "keydown", "wheel", "touchstart", "click"].forEach((ev) => {
-  document.addEventListener(ev, noteActivity, { passive: true });
-});
-
-// 창 포커스 잃을 때 옵션 동작
-window.addEventListener("blur", () => {
-  if (prefs.lockOnBlur && isUnlockedView()) triggerAutoLock();
-});
-// 다시 포커스 받으면 타이머 재시작
-window.addEventListener("focus", () => { lastActivitySentAt = 0; noteActivity(); });
-
-// ============================================================ 설정 모달
-const setModal = $("modal-settings");
-async function openSettings() {
-  // 모달 열 때마다 디스크에서 최신 prefs 재로딩 — 다른 세션/창에서의 변경 반영.
+async function openSettings(tab) {
   prefs = loadPrefs();
   $("set-autolock").value = String(prefs.autoLockMs);
   $("set-lockonblur").checked = prefs.lockOnBlur;
   $("set-locksleep").checked = prefs.lockOnSleep;
   $("set-notify").checked = prefs.notifications;
   $("set-clipboard").value = String(prefs.clipboardMs);
-  $("set-msg").textContent = ""; $("set-msg").className = "msg";
+  setMsg("");
+  syncThemeSegment();
   loadAppSettings();
   invoke("app_version").then((v) => { $("set-version").textContent = `v${v}`; }).catch(() => {});
-  // Keychain 토글의 실제 상태는 OS keychain 항목 유무로 판단.
-  // keychain_status 는 사유까지 함께 돌려주므로 콘솔에 찍어 디버깅에 사용.
-  try {
-    const st = await invoke("keychain_status");
-    $("set-keychain").checked = !!st.present;
-    if (!st.present && st.reason) {
-      console.log("[BoxPassword] keychain_status: not present —", st.reason);
-    } else if (st.present) {
-      console.log("[BoxPassword] keychain_status: present");
-    }
-  } catch (e) {
-    console.error("[BoxPassword] keychain_status failed:", e);
-    $("set-keychain").checked = false;
-  }
-  setModal.classList.add("show");
+  invoke("vault_status").then((s) => { $("set-vault-path").textContent = s.path; }).catch(() => {});
+  try { $("set-keychain").checked = !!(await invoke("keychain_status")).present; } catch (_) { $("set-keychain").checked = false; }
+  if (tab) document.querySelector(`#modal-settings [data-ag-tab="${tab}"]`)?.click();
+  openDialog("modal-settings");
 }
-function closeSettings() { setModal.classList.remove("show"); }
-$("settings-btn").addEventListener("click", openSettings);
-$("set-close").addEventListener("click", closeSettings);
-setModal.addEventListener("click", (e) => { if (e.target === setModal) closeSettings(); });
+$("settings-btn").addEventListener("click", () => openSettings());
 
 $("set-autolock").addEventListener("change", (e) => {
-  prefs.autoLockMs = parseInt(e.target.value, 10) || 0;
-  savePrefs(prefs);
-  pushLockPolicy();
-  const label = e.target.options[e.target.selectedIndex].textContent;
-  $("set-msg").textContent = `자동 잠금: ${label}`;
-  $("set-msg").className = "msg ok";
+  prefs.autoLockMs = parseInt(e.target.value, 10) || 0; savePrefs(prefs); pushLockPolicy();
+  setMsg(`자동 잠금: ${e.target.options[e.target.selectedIndex].textContent}`);
 });
-$("set-lockonblur").addEventListener("change", (e) => {
-  prefs.lockOnBlur = !!e.target.checked;
-  savePrefs(prefs);
-  $("set-msg").textContent = prefs.lockOnBlur ? "창 포커스 잃을 때 잠금: 켬" : "창 포커스 잃을 때 잠금: 끔";
-  $("set-msg").className = "msg ok";
+$("set-lockonblur").addEventListener("change", (e) => { prefs.lockOnBlur = e.target.checked; savePrefs(prefs); setMsg(`다른 앱으로 전환하면 잠그기: ${e.target.checked ? "켬" : "끔"}`); });
+$("set-locksleep").addEventListener("change", (e) => { prefs.lockOnSleep = e.target.checked; savePrefs(prefs); pushLockPolicy(); setMsg(`잠자기 후 잠그기: ${e.target.checked ? "켬" : "끔"}`); });
+$("set-clipboard").addEventListener("change", (e) => {
+  prefs.clipboardMs = parseInt(e.target.value, 10) || 30000; savePrefs(prefs);
+  setMsg(`클립보드 자동 비우기: ${e.target.options[e.target.selectedIndex].textContent}`);
 });
-$("set-locksleep").addEventListener("change", (e) => {
-  prefs.lockOnSleep = !!e.target.checked;
-  savePrefs(prefs);
-  pushLockPolicy();
-  $("set-msg").textContent = prefs.lockOnSleep ? "슬립 후 자동 잠금: 켬" : "슬립 후 자동 잠금: 끔";
-  $("set-msg").className = "msg ok";
+$("set-notify").addEventListener("change", async (e) => {
+  prefs.notifications = e.target.checked; savePrefs(prefs);
+  if (prefs.notifications) await ensureNotificationPermission();
+  setMsg(`시스템 알림: ${e.target.checked ? "켬" : "끔"}`);
 });
 $("set-keychain").addEventListener("change", async (e) => {
-  const m = $("set-msg");
   try {
     if (e.target.checked) {
       await invoke("keychain_save_current");
-      // 저장 직후 검증 — 사유까지 함께 받아서 콘솔로.
       const st = await invoke("keychain_status");
-      console.log("[BoxPassword] post-save keychain_status:", st);
-      if (!st.present) {
-        throw new Error(
-          "저장은 성공한 것으로 보이지만 keychain 에 항목이 확인되지 않습니다. 사유: " +
-            (st.reason || "(불명)") +
-            "\nmacOS: 권한 다이얼로그에서 '거부'를 누르셨거나 ad-hoc 서명 빌드라서 ACL 이 막혔을 수 있습니다."
-        );
-      }
-      m.textContent = "Keychain 에 vault key 저장됨 — 다음 실행부터 자동 잠금 해제";
-      m.className = "msg ok";
-      console.log("[BoxPassword] keychain saved and verified");
-      notify("BoxPassword", "Keychain 자동 잠금 해제가 활성화되었습니다");
+      if (!st.present) throw new Error(`저장했지만 다시 읽지 못했습니다 — ${st.reason || "원인 불명"}. macOS 권한 창에서 거부했을 수 있습니다.`);
+      setMsg("자동 잠금 해제를 켰습니다 — 다음 실행부터 자동으로 열립니다");
     } else {
       await invoke("keychain_clear");
-      m.textContent = "Keychain 항목이 삭제되었습니다";
-      m.className = "msg ok";
-      console.log("[BoxPassword] keychain cleared");
-      notify("BoxPassword", "Keychain 자동 잠금 해제가 비활성화되었습니다");
+      setMsg("자동 잠금 해제를 껐습니다");
     }
-  } catch (err) {
-    console.error("[BoxPassword] keychain toggle failed:", err);
-    e.target.checked = !e.target.checked;  // 롤백
-    m.textContent = "Keychain 오류: " + String(err);
-    m.className = "msg err";
-  }
+  } catch (err) { e.target.checked = !e.target.checked; setMsg(""); toast(errOf(err), "err"); }
 });
+$("set-backup-auto").addEventListener("change", (e) => saveAppSettings({ backup_auto: e.target.checked }, `자동 백업: ${e.target.checked ? "켬" : "끔"}`));
+$("set-backup-interval").addEventListener("change", (e) => saveAppSettings({ backup_interval_days: parseInt(e.target.value, 10) }, "백업 주기를 바꿨습니다"));
+$("set-backup-keep").addEventListener("change", (e) => saveAppSettings({ backup_keep: parseInt(e.target.value, 10) }, "보관 개수를 바꿨습니다 — 다음 백업 때 정리합니다"));
+$("set-trash-days").addEventListener("change", (e) => saveAppSettings({ trash_retention_days: parseInt(e.target.value, 10) }, "휴지통 보관 기간을 바꿨습니다"));
+$("set-update-auto").addEventListener("change", (e) => saveAppSettings({ update_auto_check: e.target.checked }, `업데이트 자동 확인: ${e.target.checked ? "켬" : "끔"}`));
+$("set-backup-pick").addEventListener("click", async () => {
+  try { const dir = await invoke("pick_backup_dir"); if (dir) await saveAppSettings({ backup_dir: dir }, "백업 폴더를 바꿨습니다"); }
+  catch (e) { toast(errOf(e), "err"); }
+});
+$("set-backup-reset").addEventListener("click", () => saveAppSettings({ backup_dir: null }, "기본 백업 폴더로 되돌렸습니다"));
+$("set-backup-open").addEventListener("click", async () => { try { await invoke("open_backup_dir"); } catch (e) { toast(errOf(e), "err"); } });
+$("set-backup-now").addEventListener("click", async () => {
+  const b = $("set-backup-now"); b.disabled = true; setMsg("백업하는 중…");
+  try { const r = await invoke("backup_now"); setMsg(`백업했습니다 — ${r.path}`); await loadAppSettings(); }
+  catch (e) { setMsg(""); toast(errOf(e), "err"); }
+  finally { b.disabled = false; }
+});
+$("set-change-master").addEventListener("click", () => { closeDialog("modal-settings"); openMasterModal(); });
 
-$("set-notify").addEventListener("change", async (e) => {
-  prefs.notifications = !!e.target.checked;
-  savePrefs(prefs);
-  if (prefs.notifications) await ensureNotificationPermission();
-  $("set-msg").textContent = prefs.notifications ? "시스템 알림: 켬" : "시스템 알림: 끔";
-  $("set-msg").className = "msg ok";
+// ---- 테마 ----
+const THEME_KEY = "boxpassword.theme";
+function getThemePref() { try { return localStorage.getItem(THEME_KEY) || "auto"; } catch (_) { return "auto"; } }
+function applyTheme(pref) {
+  const dark = pref === "dark" || (pref === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  if (dark) document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", "light");
+  try { localStorage.setItem("ag-theme", dark ? "dark" : "light"); } catch (_) {}
+  $("theme-icon-auto").hidden = pref !== "auto";
+  $("theme-icon-light").hidden = pref !== "light";
+  $("theme-icon-dark").hidden = pref !== "dark";
+  const label = pref === "auto" ? "시스템 설정" : pref === "light" ? "라이트" : "다크";
+  $("theme-btn").setAttribute("aria-label", `테마: ${label} — 눌러서 바꾸기`);
+  $("theme-btn").dataset.tip = `테마: ${label}`;
+  syncThemeSegment();
+}
+function setThemePref(p) { try { localStorage.setItem(THEME_KEY, p); } catch (_) {} applyTheme(p); }
+function syncThemeSegment() {
+  const pref = getThemePref();
+  document.querySelectorAll("#set-theme [data-theme-pref]").forEach((b) => b.classList.toggle("is-active", b.dataset.themePref === pref));
+}
+$("theme-btn").addEventListener("click", () => {
+  const cur = getThemePref();
+  setThemePref(cur === "auto" ? "light" : cur === "light" ? "dark" : "auto");
 });
-$("set-clipboard").addEventListener("change", (e) => {
-  prefs.clipboardMs = parseInt(e.target.value, 10) || 30000;
-  savePrefs(prefs);
-  const label = e.target.options[e.target.selectedIndex].textContent;
-  $("set-msg").textContent = `클립보드 자동 비우기: ${label}`;
-  $("set-msg").className = "msg ok";
-});
+$("set-theme").addEventListener("click", (e) => { const b = e.target.closest("[data-theme-pref]"); if (b) setThemePref(b.dataset.themePref); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (getThemePref() === "auto") applyTheme("auto"); });
+applyTheme(getThemePref());
+
 // ============================================================ 마스터 비밀번호 변경
-const mpModal = $("modal-master");
 function openMasterModal() {
-  $("mp-old").value = ""; $("mp-new").value = ""; $("mp-new2").value = "";
-  $("mp-msg").textContent = ""; $("mp-msg").className = "msg";
-  $("mp-strength").classList.add("hidden");
-  mpModal.classList.add("show");
-  setTimeout(() => $("mp-old").focus(), 50);
+  ["mp-old", "mp-new", "mp-new2"].forEach((id) => { $(id).value = ""; });
+  clearError($("mp-msg")); renderStrength($("mp-strength"), null);
+  openDialog("modal-master");
+  setTimeout(() => $("mp-old").focus(), 30);
 }
-$("set-change-master").addEventListener("click", () => {
-  setModal.classList.remove("show");
-  openMasterModal();
-});
-$("mp-cancel").addEventListener("click", () => mpModal.classList.remove("show"));
-mpModal.addEventListener("click", (e) => { if (e.target === mpModal) mpModal.classList.remove("show"); });
-
-let mpStrengthTimer = null;
-$("mp-new").addEventListener("input", (e) => {
-  clearTimeout(mpStrengthTimer);
-  const v = e.target.value;
-  mpStrengthTimer = setTimeout(async () => {
-    const box = $("mp-strength"); const label = $("mp-strength-label");
-    if (!v) { box.classList.add("hidden"); return; }
-    try {
-      const s = await invoke("estimate_strength", { password: v });
-      box.className = `strength s${s.score}`;
-      box.classList.remove("hidden");
-      label.textContent = s.label;
-    } catch (_) {}
-  }, 150);
-});
-
-$("mp-save").addEventListener("click", async () => {
-  const oldp = $("mp-old").value;
-  const newp = $("mp-new").value;
-  const newp2 = $("mp-new2").value;
-  const m = $("mp-msg"); m.textContent = ""; m.className = "msg";
-  if (!oldp) return setMsgErr(m, "현재 비밀번호를 입력해 주세요.");
-  if (newp.length < 8) return setMsgErr(m, "새 비밀번호는 8자 이상이어야 합니다.");
-  if (newp !== newp2) return setMsgErr(m, "새 비밀번호 확인이 일치하지 않습니다.");
-  if (newp === oldp) return setMsgErr(m, "새 비밀번호가 이전과 같습니다.");
+bindStrength("mp-new", "mp-strength");
+$("mp-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const oldp = $("mp-old").value, newp = $("mp-new").value, newp2 = $("mp-new2").value, m = $("mp-msg"); clearError(m);
+  if (!oldp) return showError(m, "현재 비밀번호를 입력하세요.");
+  if (newp.length < 8) return showError(m, "새 비밀번호는 8자 이상이어야 합니다.");
+  if (newp !== newp2) return showError(m, "새 비밀번호 확인이 일치하지 않습니다.");
+  if (newp === oldp) return showError(m, "새 비밀번호가 지금과 같습니다.");
+  $("mp-save").disabled = true;
   try {
-    m.textContent = "재봉인 중… 잠시만요";
     await invoke("change_master_password", { oldPassword: oldp, newPassword: newp });
-    mpModal.classList.remove("show");
-    toast("마스터 비밀번호가 변경되었습니다", "ok");
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-["mp-old", "mp-new", "mp-new2"].forEach((id) => {
-  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("mp-save").click(); });
+    closeDialog("modal-master");
+    toast("마스터 비밀번호를 바꿨습니다", "ok");
+  } catch (e) { showError(m, errOf(e)); }
+  finally { $("mp-save").disabled = false; }
 });
 
-// ============================================================ TOTP 설정 모달
-const totpModal = $("modal-totp");
-function openTotpModal() {
-  $("totp-input").value = "";
-  $("totp-msg").textContent = ""; $("totp-msg").className = "msg";
-  totpModal.classList.add("show");
-  setTimeout(() => $("totp-input").focus(), 50);
-}
-$("totp-cancel").addEventListener("click", () => totpModal.classList.remove("show"));
-totpModal.addEventListener("click", (e) => { if (e.target === totpModal) totpModal.classList.remove("show"); });
-
-$("totp-save").addEventListener("click", async () => {
-  if (!currentEntry) return;
-  const input = $("totp-input").value.trim();
-  const m = $("totp-msg"); m.textContent = ""; m.className = "msg";
-  if (!input) return setMsgErr(m, "otpauth URL 또는 base32 시크릿을 입력해 주세요.");
+// ============================================================ 시작 · 잠금
+bindStrength("setup-pw", "setup-strength");
+$("setup-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const pw = $("setup-pw").value, pw2 = $("setup-pw2").value, m = $("setup-msg"); clearError(m);
+  if (pw.length < 8) return showError(m, "8자 이상으로 입력하세요.");
+  if (pw !== pw2) return showError(m, "두 입력이 일치하지 않습니다.");
+  const b = $("setup-btn"); b.disabled = true; b.textContent = "만드는 중… (Argon2id)";
   try {
-    await invoke("set_entry_totp", { entryId: currentEntry.id, input });
-    totpModal.classList.remove("show");
-    toast("TOTP 시드가 설정되었습니다", "ok");
-    currentEntry.has_totp = true;
-    await refreshList();
-    await startTotpUpdates(currentEntry);
-  } catch (e) { setMsgErr(m, String(e)); }
+    await invoke("initialize_vault", { password: pw });
+    $("setup-pw").value = ""; $("setup-pw2").value = "";
+    await refreshStatus();
+  } catch (e) { showError(m, errOf(e)); }
+  finally { b.disabled = false; b.textContent = "Vault 만들기"; }
 });
-
-// ============================================================ 노트 저장
-let notesSaveTimer = null;
-document.addEventListener("click", async (e) => {
-  if (e.target && e.target.id === "notes-save-btn") {
-    if (!currentEntry) return;
-    const val = $("notes-edit").value;
-    try {
-      await invoke("set_entry_notes", { entryId: currentEntry.id, notes: val });
-      const hint = $("notes-saved-hint");
-      if (hint) {
-        hint.textContent = "저장됨 ✓";
-        clearTimeout(notesSaveTimer);
-        notesSaveTimer = setTimeout(() => { if (hint) hint.textContent = ""; }, 2000);
-      }
-      await refreshList();
-    } catch (err) { toast(String(err), "err"); }
-  }
+$("lock-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const pw = $("lock-pw").value, m = $("lock-msg"); clearError(m);
+  if (!pw) return;
+  const b = $("lock-btn"); b.disabled = true;
+  try {
+    await invoke("unlock_vault", { password: pw });
+    $("lock-pw").value = "";
+    await refreshStatus();
+  } catch (e) { showError(m, errOf(e)); $("lock-pw").select(); }
+  finally { b.disabled = false; }
 });
+async function lockNow() {
+  try { await invoke("lock_vault"); selectedId = null; closeAllDialogs(); await refreshStatus(); }
+  catch (e) { toast(errOf(e), "err"); }
+}
+$("lock-now-btn").addEventListener("click", lockNow);
 
-// ============================================================ 정렬 / 즐겨찾기 필터 연동
-$("sort").addEventListener("change", (e) => { sortMode = e.target.value; renderList(); });
+// ============================================================ 자동 잠금 (판단은 백엔드)
+let lastActivityAt = Date.now();
+function pushLockPolicy() {
+  invoke("set_lock_policy", { policy: { auto_lock_ms: prefs.autoLockMs || 0, lock_on_sleep: !!prefs.lockOnSleep } }).catch(() => {});
+  lastActivityAt = Date.now();
+}
+let lastActivitySentAt = 0;
+function noteActivity() {
+  lastActivityAt = Date.now();
+  if (!isUnlockedView()) return;
+  if (lastActivityAt - lastActivitySentAt >= 5000) { lastActivitySentAt = lastActivityAt; invoke("note_activity").catch(() => {}); }
+}
+["mousemove", "mousedown", "keydown", "wheel", "touchstart"].forEach((ev) => document.addEventListener(ev, noteActivity, { passive: true }));
+window.addEventListener("blur", () => { if (prefs.lockOnBlur && isUnlockedView()) lockNow(); });
+window.addEventListener("focus", () => { lastActivitySentAt = 0; noteActivity(); });
 
-// refreshStatus 직후마다 잠금 해제 상태면 타이머 갱신, 잠금 상태면 정리.
-const _origRefreshStatus = refreshStatus;
-refreshStatus = async function patchedRefreshStatus() {
-  await _origRefreshStatus.apply(this, arguments);
-  if (isUnlockedView()) scheduleAutoLock();
-  else { clearInactivityTimer(); stopClipboardPill(); }
-};
-
-// ============================================================ 상단바 자동 잠금 카운트다운
 function fmtMs(ms) {
-  if (ms <= 0) return "0:00";
-  const s = Math.ceil(ms / 1000);
-  const m = Math.floor(s / 60);
-  const rs = (s % 60).toString().padStart(2, "0");
-  return `${m}:${rs}`;
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 setInterval(() => {
   const pill = $("autolock-pill");
-  if (!isUnlockedView() || !prefs.autoLockMs) {
-    pill.style.display = "none";
-    return;
-  }
-  pill.style.display = "inline-flex";
+  if (!isUnlockedView() || !prefs.autoLockMs) { pill.hidden = true; return; }
   const left = prefs.autoLockMs - (Date.now() - lastActivityAt);
-  const text = $("autolock-text");
-  text.textContent = `${fmtMs(left)} 후 잠금`;
-  pill.classList.remove("warn", "danger");
-  if (left <= 30_000) pill.classList.add("danger");
-  else if (left <= 60_000) pill.classList.add("warn");
+  pill.hidden = left > 60_000;    // 마지막 1분만 보인다 — 평소에는 화면을 조용히
+  $("autolock-text").textContent = `${fmtMs(left)} 뒤 잠김`;
+  pill.classList.toggle("is-warning", left <= 30_000);
 }, 500);
 
-// ============================================================ 클립보드 상태 pill
-let clipboardStart = 0;
-let clipboardTotal = 0;
+// ---- 클립보드 카운트다운 ----
 let clipboardTimer = null;
 function startClipboardPill(totalMs) {
   stopClipboardPill();
-  clipboardStart = Date.now();
-  clipboardTotal = totalMs;
-  $("cb-pill").classList.add("show");
+  const start = Date.now();
+  $("cb-pill").hidden = false;
   const tick = () => {
-    const elapsed = Date.now() - clipboardStart;
-    const left = clipboardTotal - elapsed;
+    const left = totalMs - (Date.now() - start);
     if (left <= 0) { stopClipboardPill(); return; }
-    const pct = Math.max(0, Math.round((left / clipboardTotal) * 100));
-    $("cb-ring").style.setProperty("--pct", pct);
-    $("cb-text").textContent = `${Math.ceil(left / 1000)}s`;
-    clipboardTimer = setTimeout(tick, 200);
+    $("cb-text").textContent = `${Math.ceil(left / 1000)}초 뒤 비움`;
+    clipboardTimer = setTimeout(tick, 250);
   };
   tick();
 }
 function stopClipboardPill() {
   if (clipboardTimer) { clearTimeout(clipboardTimer); clipboardTimer = null; }
-  $("cb-pill").classList.remove("show");
+  $("cb-pill").hidden = true;
 }
 $("cb-clear").addEventListener("click", async () => {
   try { await invoke("clear_clipboard"); } catch (_) {}
@@ -1546,431 +1519,114 @@ $("cb-clear").addEventListener("click", async () => {
   toast("클립보드를 비웠습니다", "ok");
 });
 
-$("bk-go").addEventListener("click", async () => {
-  const pw = $("bk-pw").value;
-  const m = $("bk-msg"); m.textContent = ""; m.className = "msg";
-  if (!pw) { setMsgErr(m, "비밀번호를 입력하세요."); return; }
-  try {
-    if (backupMode === "export") {
-      m.textContent = "봉인 중… 잠시만요";
-      const res = await invoke("export_vault", { password: pw });
-      closeBackupModal();
-      if (res) toast(`백업을 저장했습니다: ${res.path}`, "ok");
-      else toast("저장이 취소되었습니다");
-    } else {
-      m.textContent = "복호화 중…";
-      const res = await invoke("import_vault", { password: pw });
-      closeBackupModal();
-      if (res) {
-        const bak = res.backup_kept_at ? ` (이전 파일: ${res.backup_kept_at})` : "";
-        toast(`복구 완료${bak}. 잠금 화면에서 마스터 비밀번호로 해제하세요.`, "ok");
-        await refreshStatus();
-      } else {
-        toast("선택이 취소되었습니다");
-      }
-    }
-  } catch (e) {
-    setMsgErr(m, String(e));
+// ============================================================ 업데이트
+let lastUpdateInfo = null;
+let shownUpdateVersion = null;
+async function showUpdateDialog(info) {
+  const res = await showDialog({
+    title: `새 버전 v${info.version}`,
+    bodyHtml: `
+      <p class="ag-text-2">지금 v${esc(info.current_version)} → <b>v${esc(info.version)}</b></p>
+      ${(info.notes || "").trim() ? `<div class="ag-card ag-card--sm ag-scroll-y--sm"><div class="bp-notes">${esc(info.notes.trim())}</div></div>` : ""}
+      <div class="ag-alert ag-alert--info"><i class="ph ph-info"></i><div>설치 전에 Vault 백업(<code>pre-${esc(info.version)}</code>)을 만들고, 잠근 뒤 설치 · 재시작합니다. macOS 에서 키체인 접근을 다시 물으면 「항상 허용」을 누르세요.</div></div>`,
+    primaryLabel: "지금 설치", secondaryLabel: "나중에", tertiaryLabel: "이 버전 건너뛰기",
+  });
+  if (res === "tertiary") {
+    try { await invoke("update_skip", { version: info.version }); toast(`v${info.version} 알림을 건너뜁니다`, "ok"); }
+    catch (e) { toast(errOf(e), "err"); }
+    return;
   }
-});
-
-async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); }
-  catch (_) {
-    // 폴백: textarea
-    const ta = document.createElement("textarea"); ta.value = text;
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); } catch (_) {}
-    ta.remove();
+  if (res === true) installUpdate(info);
+}
+async function installUpdate(info) {
+  showDialog({
+    title: `v${info.version} 설치 중`,
+    bodyHtml: `<div class="ag-stack"><div class="ag-progress"><div class="ag-progress__bar bp-bar" id="upd-bar"></div></div><p class="ag-text-sm ag-text-2" id="upd-progress">다운로드 준비 중…</p><p class="ag-hint">끝나면 앱이 다시 시작됩니다.</p></div>`,
+  });
+  try { await invoke("update_install"); }
+  catch (e) {
+    closeDialog("modal-dialog");
+    await showDialog({ title: "업데이트를 설치하지 못했습니다", bodyText: errOf(e), primaryLabel: "확인" });
   }
 }
-
-// ============================================================ setup / lock
-$("setup-btn").addEventListener("click", async () => {
-  const pw = $("setup-pw").value, pw2 = $("setup-pw2").value;
-  const m = $("setup-msg"); m.textContent = ""; m.className = "msg";
-  if (pw.length < 8) return setMsgErr(m, "8자 이상으로 입력해 주세요.");
-  if (pw !== pw2) return setMsgErr(m, "두 입력이 일치하지 않습니다.");
-  m.textContent = "Vault 생성 중… (Argon2id에 잠시 걸립니다)";
+async function checkForUpdate(showResult) {
+  const st = $("set-update-state");
+  st.textContent = "확인 중…";
   try {
-    await invoke("initialize_vault", { password: pw });
-    $("setup-pw").value = ""; $("setup-pw2").value = "";
-    await refreshStatus();
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-function setMsgErr(el, t) { el.textContent = t; el.className = "msg err"; }
-
-$("lock-btn").addEventListener("click", async () => {
-  const pw = $("lock-pw").value;
-  const m = $("lock-msg"); m.textContent = ""; m.className = "msg";
-  if (!pw) return;
-  m.textContent = "잠금 해제 중…";
-  try {
-    await invoke("unlock_vault", { password: pw });
-    $("lock-pw").value = "";
-    await refreshStatus();
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-
-$("lock-now-btn").addEventListener("click", async () => {
-  try { await invoke("lock_vault"); selectedId = null; await refreshStatus(); }
-  catch (e) { toast(String(e), "err"); }
-});
-
-// ============================================================ sidebar + search
-// 필터 li는 동적 추가(그룹)도 있어 위임으로 처리.
-document.addEventListener("click", (e) => {
-  const li = e.target.closest(".sidebar .nav li[data-filter]");
-  if (!li) return;
-  filter = li.dataset.filter;
-  setViewMode("entry");
-  renderList();
-});
-
-let searchTimer = null;
-$("search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { searchQuery = e.target.value.trim(); renderList(); }, 80);
-});
-
-// ============================================================ new entry modal
-const modal = $("modal-new");
-const openModal = () => {
-  $("m-title").value = ""; $("m-username").value = ""; $("m-url").value = "";
-  $("m-secret").value = ""; $("m-notes").value = "";
-  $("m-rotation").value = "90";
-  $("m-msg").textContent = ""; $("m-msg").className = "msg";
-  $("m-strength").classList.add("hidden");
-  $("candidates").innerHTML = "";
-  // 그룹 드롭다운 채우기. 현재 사이드바에 그룹 필터가 활성화돼 있으면 기본 선택.
-  const sel = $("m-group");
-  sel.innerHTML = '<option value="">그룹 없음</option>';
-  const defaultGroup = filter && filter.startsWith("group:") ? parseInt(filter.split(":")[1], 10) : null;
-  for (const g of groups) {
-    const opt = document.createElement("option");
-    opt.value = String(g.id); opt.textContent = g.name;
-    if (g.id === defaultGroup) opt.selected = true;
-    sel.appendChild(opt);
-  }
-  modal.classList.add("show");
-  setTimeout(() => $("m-title").focus(), 50);
-};
-const closeModal = () => modal.classList.remove("show");
-
-$("new-btn").addEventListener("click", openModal);
-$("m-cancel").addEventListener("click", closeModal);
-modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
-
-$("m-save").addEventListener("click", async () => {
-  const title = $("m-title").value.trim();
-  const username = $("m-username").value.trim() || null;
-  const url = $("m-url").value.trim() || null;
-  const secret = $("m-secret").value;
-  const notes = $("m-notes").value;
-  const groupVal = $("m-group").value;
-  const rotationVal = $("m-rotation").value;
-  const m = $("m-msg"); m.textContent = ""; m.className = "msg";
-  if (!title) return setMsgErr(m, "제목을 입력해 주세요.");
-  if (!secret) return setMsgErr(m, "패스워드를 입력해 주세요.");
-  try {
-    const id = await invoke("create_entry", { title, username, url, secret });
-    if (groupVal) {
-      await invoke("assign_entry_group", { entryId: id, groupId: parseInt(groupVal, 10) });
-    }
-    if (notes && notes.trim()) {
-      await invoke("set_entry_notes", { entryId: id, notes });
-    }
-    if (rotationVal) {
-      await invoke("set_rotation_days", { entryId: id, days: parseInt(rotationVal, 10) });
-    }
-    $("m-secret").value = ""; $("m-notes").value = "";
-    closeModal();
-    await refreshList();
-    selectedId = id; renderList();
-    toast("항목을 추가했습니다", "ok");
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-
-// ============================================================ generator
-let genMode = "Random";
-const setMode = (mode) => {
-  genMode = mode;
-  $("tab-random").classList.toggle("active", mode === "Random");
-  $("tab-passphrase").classList.toggle("active", mode === "Passphrase");
-  $("random-controls").classList.toggle("hidden", mode !== "Random");
-  $("passphrase-controls").classList.toggle("hidden", mode !== "Passphrase");
-};
-$("tab-random").addEventListener("click", () => setMode("Random"));
-$("tab-passphrase").addEventListener("click", () => setMode("Passphrase"));
-
-const bindSlider = (s, l) => { const el = $(s), out = $(l); const sync = () => out.textContent = el.value; el.addEventListener("input", sync); sync(); };
-bindSlider("gen-length", "gen-length-val");
-bindSlider("gen-repeat", "gen-repeat-val");
-bindSlider("gen-words", "gen-words-val");
-
-function buildPolicy() {
-  const mode = genMode === "Random"
-    ? { kind: "Random" }
-    : { kind: "Passphrase", words: parseInt($("gen-words").value, 10), separator: $("gen-sep").value || "-", capitalize: $("gen-cap").checked };
-  return {
-    name: "ui",
-    length: parseInt($("gen-length").value, 10),
-    lower: $("gen-lower").checked, upper: $("gen-upper").checked,
-    digit: $("gen-digit").checked, symbol: $("gen-symbol").checked,
-    symbol_set: null, exclude_chars: "",
-    require_each_class: $("gen-each").checked,
-    readable: $("gen-readable").checked,
-    max_repeat: parseInt($("gen-repeat").value, 10),
-    dictionary_block: true,
-    mode,
-  };
+    const info = await invoke("update_check");
+    lastUpdateInfo = info;
+    if (info.available) { st.textContent = `새 버전 v${info.version}`; shownUpdateVersion = info.version; showUpdateDialog(info); }
+    else { st.textContent = "최신 버전"; if (showResult) toast("최신 버전입니다", "ok"); }
+  } catch (e) { st.textContent = "확인 실패"; if (showResult) toast(errOf(e), "err"); }
 }
+$("set-update-check").addEventListener("click", () => checkForUpdate(true));
+$("error-update").addEventListener("click", () => checkForUpdate(true));
 
-function renderCandidates(items) {
-  const box = $("candidates"); box.innerHTML = "";
-  for (const c of items) {
-    const row = document.createElement("div"); row.className = "candidate";
-    row.innerHTML = `
-      <div>
-        <div class="pw">${escapeHtml(c.password)}</div>
-        <div class="strength s${c.strength.score}" style="margin-top:4px"><div class="bar"><span></span></div><span>${escapeHtml(c.strength.label)}</span></div>
-      </div>
-      <button type="button" class="btn-ghost apply">사용</button>
-    `;
-    row.querySelector(".apply").onclick = () => {
-      $("m-secret").value = c.password;
-      updateLiveStrength(c.password);
-    };
-    box.appendChild(row);
-  }
-}
-
-$("gen-btn").addEventListener("click", async () => {
-  try {
-    const items = await invoke("generate_passwords", { policy: buildPolicy(), count: 5 });
-    renderCandidates(items);
-  } catch (e) { toast(String(e), "err"); }
-});
-
-let strengthTimer = null;
-async function updateLiveStrength(value) {
-  const box = $("m-strength"); const label = $("m-strength-label");
-  if (!value) { box.classList.add("hidden"); return; }
-  try {
-    const s = await invoke("estimate_strength", { password: value });
-    box.className = `strength s${s.score}`;
-    box.classList.remove("hidden");
-    label.textContent = s.label;
-  } catch (_) {}
-}
-$("m-secret").addEventListener("input", (e) => {
-  clearTimeout(strengthTimer);
-  const v = e.target.value;
-  strengthTimer = setTimeout(() => updateLiveStrength(v), 150);
-});
-
-// ============================================================ change-password modal
-const cpModal = $("modal-change");
-function openChangeModal() {
-  if (!currentEntry) return;
-  $("cp-secret").value = "";
-  $("cp-reason").value = "";
-  $("cp-msg").textContent = ""; $("cp-msg").className = "msg";
-  $("cp-strength").classList.add("hidden");
-  $("cp-candidates").innerHTML = "";
-  cpModal.classList.add("show");
-  setTimeout(() => $("cp-secret").focus(), 50);
-}
-function closeChangeModal() { cpModal.classList.remove("show"); }
-$("cp-cancel").addEventListener("click", closeChangeModal);
-cpModal.addEventListener("click", (e) => { if (e.target === cpModal) closeChangeModal(); });
-
-// cp 길이 슬라이더
-(() => { const el = $("cp-len"), out = $("cp-len-val"); const sync = () => out.textContent = el.value; el.addEventListener("input", sync); sync(); })();
-
-// cp 라이브 강도
-let cpStrengthTimer = null;
-async function updateCpStrength(v) {
-  const box = $("cp-strength"); const label = $("cp-strength-label");
-  if (!v) { box.classList.add("hidden"); return; }
-  try {
-    const s = await invoke("estimate_strength", { password: v });
-    box.className = `strength s${s.score}`;
-    box.classList.remove("hidden");
-    label.textContent = s.label;
-  } catch (_) {}
-}
-$("cp-secret").addEventListener("input", (e) => {
-  clearTimeout(cpStrengthTimer);
-  const v = e.target.value;
-  cpStrengthTimer = setTimeout(() => updateCpStrength(v), 150);
-});
-
-// cp 빠른 생성: 기본 정책 + 길이만 사용자 지정
-$("cp-gen-btn").addEventListener("click", async () => {
-  const policy = {
-    name: "cp",
-    length: parseInt($("cp-len").value, 10),
-    lower: true, upper: true, digit: true, symbol: true,
-    symbol_set: null, exclude_chars: "",
-    require_each_class: true, readable: true,
-    max_repeat: 2, dictionary_block: true,
-    mode: { kind: "Random" },
-  };
-  try {
-    const items = await invoke("generate_passwords", { policy, count: 5 });
-    const box = $("cp-candidates"); box.innerHTML = "";
-    for (const c of items) {
-      const row = document.createElement("div"); row.className = "candidate";
-      row.innerHTML = `
-        <div>
-          <div class="pw">${escapeHtml(c.password)}</div>
-          <div class="strength s${c.strength.score}" style="margin-top:4px"><div class="bar"><span></span></div><span>${escapeHtml(c.strength.label)}</span></div>
-        </div>
-        <button type="button" class="btn-ghost apply">사용</button>
-      `;
-      row.querySelector(".apply").onclick = () => {
-        $("cp-secret").value = c.password;
-        updateCpStrength(c.password);
-      };
-      box.appendChild(row);
-    }
-  } catch (e) { toast(String(e), "err"); }
-});
-
-$("cp-save").addEventListener("click", async () => {
-  if (!currentEntry) return;
-  const m = $("cp-msg"); m.textContent = ""; m.className = "msg";
-  const secret = $("cp-secret").value;
-  const reason = $("cp-reason").value.trim() || null;
-  if (!secret) { setMsgErr(m, "새 패스워드를 입력해 주세요."); return; }
-  try {
-    const newV = await invoke("update_secret", {
-      entryId: currentEntry.id, newSecret: secret, reason,
-    });
-    $("cp-secret").value = "";
-    closeChangeModal();
-    toast(`v${newV}로 변경되었습니다`, "ok");
-    await refreshList();
-    if (currentEntry) await loadVersions(currentEntry.id);
-  } catch (e) { setMsgErr(m, String(e)); }
-});
-
-// ============================================================ shortcuts
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeModal(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
-    e.preventDefault(); $("lock-now-btn")?.click();
-  }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
-    if (!$("view-unlocked").classList.contains("hidden")) { e.preventDefault(); openModal(); }
-  }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
-    if (!$("view-unlocked").classList.contains("hidden")) { e.preventDefault(); $("search").focus(); }
-  }
-});
-$("lock-pw").addEventListener("keydown", (e) => { if (e.key === "Enter") $("lock-btn").click(); });
-$("setup-pw2").addEventListener("keydown", (e) => { if (e.key === "Enter") $("setup-btn").click(); });
-$("m-secret").addEventListener("keydown", (e) => { if (e.key === "Enter") $("m-save").click(); });
-
-// ============================================================ 테마 (auto / light / dark)
-const THEME_KEY = "boxpassword.theme";
-function getThemePref() { return localStorage.getItem(THEME_KEY) || "auto"; }
-function setThemePref(p) { localStorage.setItem(THEME_KEY, p); applyTheme(p); }
-function applyTheme(pref) {
-  const sys = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  const effective = pref === "auto" ? sys : pref;
-  document.documentElement.setAttribute("data-theme", effective);
-  $("theme-icon-dark").classList.toggle("hidden", pref !== "dark");
-  $("theme-icon-light").classList.toggle("hidden", pref !== "light");
-  $("theme-icon-auto").classList.toggle("hidden", pref !== "auto");
-  const btn = $("theme-btn");
-  if (btn) btn.title = `테마: ${pref === "auto" ? "시스템 설정 추종" : pref === "light" ? "라이트" : "다크"} (클릭하여 전환)`;
-}
-function cycleTheme() {
-  const cur = getThemePref();
-  const next = cur === "auto" ? "light" : cur === "light" ? "dark" : "auto";
-  setThemePref(next);
-  toast(`테마: ${next === "auto" ? "시스템 설정 추종" : next === "light" ? "라이트" : "다크"}`, "ok");
-}
-applyTheme(getThemePref());
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  if (getThemePref() === "auto") applyTheme("auto");
-});
-$("theme-btn").addEventListener("click", cycleTheme);
-
-// ============================================================ 시스템 알림
+// ============================================================ 알림
 async function ensureNotificationPermission() {
   try {
-    const n = window.__TAURI__?.notification;
-    if (!n) return false;
+    const n = window.__TAURI__?.notification; if (!n) return false;
     let granted = await n.isPermissionGranted();
-    if (!granted) {
-      const r = await n.requestPermission();
-      granted = r === "granted";
-    }
+    if (!granted) granted = (await n.requestPermission()) === "granted";
     return granted;
   } catch (_) { return false; }
 }
 async function notify(title, body) {
   if (!prefs.notifications) return;
   try {
-    const n = window.__TAURI__?.notification;
-    if (!n) return;
-    if (!(await n.isPermissionGranted())) {
-      const r = await n.requestPermission();
-      if (r !== "granted") return;
-    }
+    const n = window.__TAURI__?.notification; if (!n) return;
+    if (!(await n.isPermissionGranted()) && (await n.requestPermission()) !== "granted") return;
     n.sendNotification({ title, body });
   } catch (_) {}
 }
 
-// ============================================================ 트레이/시스템 이벤트 수신
+// ============================================================ 단축키
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); if (isUnlockedView()) lockNow(); return; }
+  if (!isUnlockedView() || document.querySelector("dialog[open]")) return;
+  if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); openNewModal(); }
+  else if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); $("search").select(); }
+  else if (mod && e.key === ",") { e.preventDefault(); openSettings(); }
+  else if (!typing && mod && e.key.toLowerCase() === "c" && selectedId && viewMode === "entry" && !window.getSelection()?.toString()) { e.preventDefault(); copySecret(selectedId); }
+  else if (!typing && (e.key === "ArrowDown" || e.key === "ArrowUp") && viewMode === "entry") { e.preventDefault(); moveSelection(e.key === "ArrowDown" ? 1 : -1); }
+});
+
+// ============================================================ 트레이 · 백엔드 이벤트
 if (window.__TAURI__?.event?.listen) {
   const { listen } = window.__TAURI__.event;
-  listen("bp:status-changed", () => {
-    selectedId = null;
-    refreshStatus();
-  }).catch(() => {});
-  listen("bp:clipboard-cleared", () => {
-    stopClipboardPill();
-    toast("클립보드를 비웠습니다", "ok");
-  }).catch(() => {});
+  listen("bp:status-changed", () => { selectedId = null; refreshStatus(); }).catch(() => {});
+  listen("bp:clipboard-set", (e) => { startClipboardPill((e.payload || 30) * 1000); }).catch(() => {});
+  listen("bp:clipboard-cleared", () => { stopClipboardPill(); toast("클립보드를 비웠습니다", "ok"); }).catch(() => {});
   listen("bp:update-available", (event) => {
     const info = event.payload;
-    if (!info || !info.available) return;
+    if (!info?.available) return;
     lastUpdateInfo = info;
-    $("set-update-state").textContent = `새 버전 ${info.version} 있음`;
+    $("set-update-state").textContent = `새 버전 v${info.version}`;
     if (shownUpdateVersion === info.version) return;
     shownUpdateVersion = info.version;
-    notify("BoxPassword", `새 버전 ${info.version} 이 있습니다.`);
+    notify("BoxPassword", `새 버전 v${info.version} 이 있습니다.`);
     showUpdateDialog(info);
   }).catch(() => {});
   listen("bp:show-update", () => checkForUpdate(true)).catch(() => {});
   listen("bp:update-progress", (event) => {
     const { downloaded, total } = event.payload || {};
-    const el = $("upd-progress");
-    if (!el) return;
-    el.textContent = total
-      ? `다운로드 중… ${Math.floor((downloaded / total) * 100)}%`
-      : `다운로드 중… ${(downloaded / 1048576).toFixed(1)} MB`;
+    const el = $("upd-progress"); if (!el) return;
+    if (total) {
+      const pct = Math.floor((downloaded / total) * 100);
+      el.textContent = `다운로드 중… ${pct}%`;
+      $("upd-bar")?.style.setProperty("--bp-pct", `${pct}%`);
+    } else el.textContent = `다운로드 중… ${(downloaded / 1048576).toFixed(1)} MB`;
   }).catch(() => {});
-  listen("bp:backup-done", (event) => {
-    const { automatic } = event.payload || {};
-    if (automatic) toast("자동 백업을 만들었습니다", "ok");
-  }).catch(() => {});
+  listen("bp:backup-done", (event) => { if (event.payload?.automatic) toast("자동 백업을 만들었습니다", "ok"); }).catch(() => {});
   listen("bp:auto-locked", async (event) => {
     const { reason, seconds } = event.payload || {};
     selectedId = null;
-    closeAllModals();
+    closeAllDialogs();
     await refreshStatus();
-    if (reason === "sleep") {
-      toast("시스템 복귀 감지 → 자동 잠금", "ok");
-      notify("BoxPassword", `시스템 슬립(${seconds}초) 감지로 자동 잠금되었습니다.`);
-    } else {
-      toast("자동 잠금되었습니다", "ok");
-      notify("BoxPassword", "비활동 감지로 vault가 자동 잠금되었습니다.");
-    }
+    if (reason === "sleep") notify("BoxPassword", `잠자기(${seconds}초)에서 깨어나 잠갔습니다.`);
+    else notify("BoxPassword", "사용하지 않아 자동으로 잠갔습니다.");
   }).catch(() => {});
 }
 

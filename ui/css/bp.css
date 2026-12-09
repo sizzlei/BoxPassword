@@ -1,0 +1,94 @@
+/* BoxPassword — Argus CSS Framework(ui/vendor) 위에 얹는 앱 전용 보정.
+   색 · 간격 · 라운드는 --ag-* 토큰만 쓴다(리터럴 색 금지). 화면 마크업에는 인라인 style 을 쓰지 않는다
+   — CSP(style-src 'self')가 막는다. 값이 동적인 곳(그룹 색 · 진행률)은 JS 가 CSSOM 으로 CSS 변수를 넣는다.
+
+   프레임워크에 없는 조각은 bp- 접두사로 여기에만 둔다. 다른 서비스에서도 쓸 만하면 argus-css-framework 로
+   올릴 후보: bp-swatch(색 고르기 칸), bp-otp(큰 일회용 코드), bp-field-row(값 + 동작 버튼 줄). */
+
+:root {
+  /* 라틴은 Manrope · JetBrains Mono(ui/fonts), 한글은 OS 글꼴 — Noto Sans KR(16MB)을 앱에 넣지 않는다 */
+  --ag-font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+  --ag-font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, "D2Coding", monospace;
+  --ag-pane-w: 340px;
+}
+
+html, body { height: 100%; }
+body { overscroll-behavior: none; }
+
+/* ---- 화면 전환: 한 번에 하나만 ---- */
+.bp-view[hidden] { display: none !important; }
+
+/* ---- 그룹 색 점 · 색 고르기 ---- */
+.ag-dot.bp-dot { background: var(--bp-dot, var(--ag-text-3)); }
+.bp-group-icon,
+.ag-sidebar__item .bp-group-icon,
+.ag-list__label .bp-group-icon { color: var(--bp-dot, var(--ag-text-3)); }
+.ag-cmdk__item .bp-star { color: var(--ag-warn); }
+.ag-avatar.bp-avatar { background: color-mix(in oklab, var(--bp-dot, var(--ag-text-3)) 24%, var(--ag-surface-2)); color: var(--ag-text); }
+.bp-swatches { display: flex; flex-wrap: wrap; gap: var(--ag-space-2); }
+.bp-swatch {
+  width: 28px; height: 28px; padding: 0; cursor: pointer;
+  border-radius: var(--ag-radius-pill);
+  border: 2px solid var(--ag-surface);
+  background: var(--bp-dot, var(--ag-text-3));
+  box-shadow: 0 0 0 1px var(--ag-border);
+  transition: box-shadow var(--ag-dur) var(--ag-ease);
+}
+.bp-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ag-accent-text); }
+.bp-swatch:focus-visible { outline: none; box-shadow: var(--ag-ring-focus); }
+
+/* ---- 목록 항목: 아바타 + 제목 · 부제 ---- */
+.bp-item { display: flex; align-items: center; gap: var(--ag-space-3); min-width: 0; }
+.bp-item__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.bp-item__title { display: flex; align-items: center; gap: 6px; font-size: var(--ag-text-sm); font-weight: 600; color: var(--ag-text); min-width: 0; }
+.bp-item__title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-item__sub { font-size: var(--ag-text-xs); color: var(--ag-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-item__flags { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--ag-text-3); }
+.bp-star { color: var(--ag-warn-text); }
+
+/* ---- 값 + 동작 버튼 줄 (상세의 사용자명 · 비밀번호 · URL) ---- */
+.bp-field-row { display: flex; align-items: center; gap: var(--ag-space-2); min-width: 0; }
+.bp-field-row .ag-input { flex: 1; min-width: 0; }
+.bp-field-row .ag-input[readonly] { cursor: text; }
+.bp-field-row .ag-input.bp-masked { letter-spacing: .18em; }
+
+/* ---- TOTP 큰 코드 ---- */
+.bp-otp {
+  font-family: var(--ag-font-mono); font-size: var(--ag-text-3xl); font-weight: 500;
+  letter-spacing: .14em; color: var(--ag-text); background: none; border: 0; padding: 0; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.bp-otp:hover { color: var(--ag-accent-text); }
+.bp-otp:focus-visible { outline: none; box-shadow: var(--ag-ring-focus); border-radius: var(--ag-radius-sm); }
+
+/* ---- 진행 막대 · 고리 값은 CSSOM 으로 ---- */
+.ag-progress__bar.bp-bar { width: var(--bp-pct, 0%); }
+
+/* ---- 강도 표시 ---- */
+.bp-strength { display: flex; align-items: center; gap: var(--ag-space-3); }
+.bp-strength .ag-progress { flex: 1; }
+.bp-strength__label { font-size: var(--ag-text-xs); color: var(--ag-text-3); white-space: nowrap; min-width: 64px; text-align: right; }
+
+/* ---- 생성 후보 ---- */
+.bp-candidate { display: flex; align-items: center; gap: var(--ag-space-3); }
+.bp-candidate__pw { flex: 1; min-width: 0; font-family: var(--ag-font-mono); font-size: var(--ag-text-sm); overflow-wrap: anywhere; color: var(--ag-text); }
+
+/* ---- 설정 모달: 탭 패널 스크롤 ---- */
+.bp-settings-body { min-height: 360px; }
+
+/* ---- 상세 본문 폭 ---- */
+.bp-detail { width: 100%; max-width: 880px; }
+
+/* ---- 업데이트 노트 ---- */
+.bp-notes { white-space: pre-wrap; font-size: var(--ag-text-sm); color: var(--ag-text-2); }
+
+/* ---- Quick Search 창: 창 전체가 ⌘K 상자 ---- */
+.bp-quick { height: 100dvh; display: flex; }
+.bp-quick .ag-cmdk { max-width: none; max-height: none; width: 100%; height: 100%; border-radius: 0; border: 0; box-shadow: none; }
+.bp-quick .ag-cmdk__list { flex: 1; }
+
+/* 그룹 목록 감싸개는 레이아웃에 끼지 않는다 — 항목이 nav 의 직계처럼 늘어난다 */
+#groups-nav { display: contents; }
+/* 아이콘 레일(≤1200)에서는 바닥 패널을 숨긴다.
+   TODO(argus): 프레임워크의 dual 레일 규칙에 .ag-sidebar__panel 숨김이 없다 — 프레임워크에 추가 후 이 줄을 지운다. */
+@media (max-width: 1200px) { .ag-app--dual .ag-sidebar__panel { display: none; } }

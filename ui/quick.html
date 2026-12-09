@@ -1,99 +1,35 @@
 <!doctype html>
 <html lang="ko">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BoxPassword 빠른 검색</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        --bg: #11161d;
-        --panel-2: #1c232d;
-        --line: #2a3340;
-        --fg: #e8edf3;
-        --fg-dim: #c2cad4;
-        --muted: #8c97a3;
-        --muted-2: #5e6773;
-        --accent: #4f8cff;
-        --accent-2: #6ea3ff;
-        --danger: #ff8a8a;
-        font-family: -apple-system, "SF Pro Text", "Apple SD Gothic Neo",
-          "Malgun Gothic", system-ui, sans-serif;
-      }
-      * { box-sizing: border-box; }
-      html, body {
-        margin: 0; padding: 0; height: 100vh; width: 100vw;
-        background: var(--bg); color: var(--fg);
-        font-size: 13px; overflow: hidden;
-        border-radius: 14px;
-        border: 1px solid var(--line);
-      }
-      body { display: flex; flex-direction: column; }
-      .q-search {
-        width: 100%; padding: 16px 20px;
-        background: transparent; border: none; outline: none;
-        color: var(--fg); font-size: 17px;
-        border-bottom: 1px solid var(--line);
-        font-family: inherit;
-      }
-      .q-search::placeholder { color: var(--muted-2); }
-      .q-list { flex: 1; overflow-y: auto; }
-      .q-item {
-        padding: 10px 18px;
-        display: flex; align-items: center; gap: 12px;
-        cursor: pointer;
-        border-left: 2px solid transparent;
-      }
-      .q-item:hover { background: var(--panel-2); }
-      .q-item.active {
-        background: var(--accent);
-        color: white;
-        border-left-color: var(--accent-2);
-      }
-      .q-item.active .sub { color: rgba(255,255,255,.85); }
-      .q-item .avatar {
-        width: 28px; height: 28px; border-radius: 6px;
-        background: var(--panel-2);
-        display: inline-flex; align-items: center; justify-content: center;
-        font-weight: 700; color: var(--fg-dim); font-size: 12px;
-      }
-      .q-item.active .avatar { background: rgba(255,255,255,.18); color: white; }
-      .q-item .title { font-weight: 600; }
-      .q-item .sub { color: var(--muted); font-size: 11px; margin-left: auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .q-empty {
-        padding: 24px 18px; color: var(--muted); text-align: center; font-size: 12px;
-      }
-      .q-hint {
-        padding: 8px 18px; font-size: 11px; color: var(--muted);
-        border-top: 1px solid var(--line);
-        display: flex; gap: 14px; flex-wrap: wrap;
-      }
-      kbd {
-        background: var(--panel-2); border: 1px solid var(--line);
-        border-bottom-width: 2px;
-        border-radius: 4px; padding: 1px 6px; font-size: 10px;
-        font-family: ui-monospace, Menlo, monospace;
-        color: var(--fg-dim);
-      }
-      .toast {
-        position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-        background: var(--panel-2); border: 1px solid var(--line);
-        padding: 6px 12px; border-radius: 8px;
-        font-size: 11px; opacity: 0; transition: opacity .15s;
-      }
-      .toast.show { opacity: 1; }
-    </style>
-  </head>
-  <body>
-    <input class="q-search" id="q" placeholder="제목·사용자명·URL 검색…" autocomplete="off" autofocus />
-    <div class="q-list" id="list"></div>
-    <div class="q-hint">
-      <span><kbd>↑↓</kbd> 이동</span>
-      <span><kbd>Enter</kbd> 클립보드 복사</span>
-      <span><kbd>Esc</kbd> 닫기</span>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BoxPassword 빠른 검색</title>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="vendor/phosphor/regular/style.css" />
+  <link rel="stylesheet" href="vendor/phosphor/fill/style.css" />
+  <link rel="stylesheet" href="vendor/argus.min.css" />
+  <link rel="stylesheet" href="vendor/themes/red.min.css" />
+  <link rel="stylesheet" href="css/bp.css" />
+</head>
+<body>
+  <div class="bp-quick">
+    <div class="ag-cmdk" role="dialog" aria-label="빠른 검색">
+      <div class="ag-cmdk__input">
+        <i class="ph ph-magnifying-glass"></i>
+        <input id="q" placeholder="이름 · 사용자명 · URL 검색" autocomplete="off" autofocus aria-label="검색" />
+        <kbd>esc</kbd>
+      </div>
+      <div class="ag-cmdk__list" id="list" role="listbox" aria-label="항목"></div>
+      <div class="ag-cmdk__foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 이동</span>
+        <span><kbd>↵</kbd> 비밀번호 복사</span>
+        <span><kbd>⇧</kbd><kbd>↵</kbd> 사용자명 복사</span>
+        <span><kbd>esc</kbd> 닫기</span>
+      </div>
     </div>
-    <div class="toast" id="toast"></div>
-
-    <script src="js/quick.js"></script>
-  </body>
+  </div>
+  <script src="vendor/argus.js"></script>
+  <script src="js/quick.js"></script>
+</body>
 </html>
