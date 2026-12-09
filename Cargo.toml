@@ -76,7 +76,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 
 # --- 기타 ---
-base64 = "0.22"
+base64 = "0.23"
 
 [profile.dev]
 opt-level = 0
