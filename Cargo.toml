@@ -45,7 +45,7 @@ hmac = "0.12"
 data-encoding = "2"
 
 # --- 저장소 ---
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 # --- 데스크톱 통합 ---
 arboard = "3"
