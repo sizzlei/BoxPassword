@@ -3,215 +3,356 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BoxPassword — 내 컴퓨터 안에만 두는 패스워드 금고</title>
-  <meta name="description" content="Rust와 Tauri로 만든 로컬 우선 패스워드 매니저. Argon2id + AES-256-GCM 봉인, 변경 이력, TOTP, 백업/복구, CSV 가져오기. macOS / Windows.">
+  <title>BoxPassword — 비밀번호는 내 컴퓨터 안에만</title>
+  <meta name="description" content="서버도 계정도 없는 데스크톱 패스워드 매니저. 마스터 비밀번호로 봉인한 파일 하나에 저장하고, 복사한 값은 30초 뒤 지웁니다. macOS · Windows.">
   <meta property="og:title" content="BoxPassword">
-  <meta property="og:description" content="내 컴퓨터 안에만 두는 패스워드 금고. macOS / Windows.">
+  <meta property="og:description" content="비밀번호는 내 컴퓨터 안에만. macOS · Windows.">
   <meta property="og:image" content="https://sizzlei.github.io/BoxPassword/screenshots/03-main.png">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/site.css">
+  <script>
+    // 첫 페인트 전에: 테마(저장값 → 시스템) · 움직임 표시
+    (function () {
+      var d = document.documentElement, t = null;
+      try { t = localStorage.getItem('bp-site-theme'); } catch (e) {}
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      d.dataset.theme = t;
+      d.classList.add('bp-js');
+    })();
+  </script>
+  <link rel="preload" href="assets/fonts/Manrope-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/landing.css">
 </head>
 <body>
+<div class="bp">
 
-<header class="nav">
-  <div class="wrap">
-    <a class="brand" href="./"><img src="assets/icon.png" alt="">BoxPassword</a>
-    <nav>
-      <a class="hide-s" href="#security">보안 구조</a>
-      <a class="hide-s" href="#features">기능</a>
+<header class="bp-nav">
+  <div class="in">
+    <a class="bp-brand" href="./"><img src="assets/icon.png" alt="" width="22" height="22"><span>BoxPassword</span></a>
+    <nav aria-label="주요 메뉴">
+      <a class="hide-s" href="#how">쓰는 법</a>
+      <a class="hide-s" href="#seal">보안 구조</a>
       <a class="hide-s" href="#install">설치</a>
       <a href="guide.html">가이드</a>
-      <a href="https://github.com/sizzlei/BoxPassword">GitHub</a>
+      <a class="hide-s" href="https://github.com/sizzlei/BoxPassword">GitHub</a>
+      <button class="bp-theme" type="button" data-theme-toggle aria-label="테마 바꾸기">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+      </button>
+      <a class="bp-btn bp-btn--sm" href="https://github.com/sizzlei/BoxPassword/releases/latest">내려받기</a>
     </nav>
   </div>
 </header>
 
-<main>
-  <section class="hero">
-    <div class="wrap">
-      <h1>내 컴퓨터 안에만 두는 패스워드 금고</h1>
-      <p class="lead">BoxPassword는 서버도 계정도 없는 데스크톱 패스워드 매니저입니다. 모든 항목은 마스터 비밀번호로 봉인되어 내 디스크의 파일 하나에 저장되고, 비밀번호를 바꿀 때마다 이전 값이 이력으로 남습니다.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/sizzlei/BoxPassword/releases/latest">최신 버전 내려받기</a>
-        <a class="btn" href="guide.html">사용 가이드 읽기</a>
+<main id="main">
+
+  <!-- 히어로: 큰 두 줄 제목 + 오른쪽 끝까지 이어지는 색 패널, 그 안의 앱 화면과 클립보드 카드 -->
+  <section class="bp-hero">
+    <div class="bp-wrap bp-g12">
+      <h1 aria-label="비밀번호는 내 컴퓨터 안에만.">
+        <span aria-hidden="true"><span class="ln" style="--i:0"><span>비밀번호는</span></span><span class="ln" style="--i:1"><span>내 컴퓨터 안에만.</span></span></span>
+      </h1>
+      <div class="bp-copy">
+        <p class="bp-lede">서버도 계정도 없는 데스크톱 패스워드 매니저입니다. 마스터 비밀번호로 봉인한 파일 하나에 저장하고, 복사한 비밀번호는 30초 뒤 클립보드에서 지웁니다.</p>
+        <div class="bp-ctas">
+          <a class="bp-btn" href="https://github.com/sizzlei/BoxPassword/releases/latest" data-dl><span class="bp-btn-names"><span class="on" data-os="">내려받기</span><span data-os="mac">macOS용 내려받기</span><span data-os="win">Windows용 내려받기</span></span></a>
+          <a class="bp-link" href="guide.html">가이드 읽기 <span aria-hidden="true">→</span></a>
+        </div>
+        <p class="bp-note">무료 · 오픈 소스 · macOS (Apple Silicon) · Windows · v0.3.0</p>
       </div>
-      <p class="platforms">macOS 11 이상(Apple Silicon), Windows 10·11(x64). Rust와 Tauri 2로 만들었습니다.</p>
-      <div class="shot">
-        <img src="screenshots/03-main.png" width="2184" height="1418" alt="BoxPassword 메인 화면. 왼쪽에 라이브러리와 그룹, 가운데에 항목 목록, 오른쪽에 선택한 항목의 사용자명·패스워드·TOTP·메모가 보인다.">
+      <div class="bp-panel" data-panel>
+        <div class="bp-scr" data-scr>
+          <figure class="bp-shot"><img class="th-l" src="assets/landing/main-light.webp" width="2560" height="1600" alt="BoxPassword 메인 화면. 사이드바, 항목 목록, 선택한 항목의 로그인 정보와 2단계 인증 코드"><img class="th-d" src="assets/landing/main-dark.webp" width="2560" height="1600" alt=""></figure>
+        </div>
+        <div class="bp-clip bp-clip--hero" role="note" aria-label="클립보드 알림 예시">
+          <div class="h"><i aria-hidden="true"></i>비밀번호를 복사했습니다</div>
+          <span class="s">GitHub · andy@example.com</span>
+          <div class="bar" aria-hidden="true"><b data-clipbar></b></div>
+          <div class="row" aria-hidden="true"><span><em data-clipsec>30</em>초 뒤 클립보드에서 지웁니다</span><span class="k">지금 비우기</span></div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="security">
-    <div class="wrap">
-      <h2>비밀번호가 디스크에 닿기까지</h2>
-      <p class="intro">마스터 비밀번호는 어디에도 저장되지 않습니다. 잠금을 풀 때마다 아래 과정을 거쳐 키를 다시 만들고, 잠그는 순간 메모리에서 지웁니다.</p>
+  <div class="bp-rule" data-rule></div>
 
-      <div class="seal">
-        <ol>
-          <li><strong>마스터 비밀번호 입력</strong>입력값은 키를 만든 직후 메모리에서 0으로 덮어씁니다.</li>
-          <li><strong>Argon2id로 키 도출</strong>메모리 64MiB, 반복 3회, 16바이트 솔트로 32바이트 MasterKey를 만듭니다.</li>
-          <li><strong>VaultKey 꺼내기</strong>무작위로 생성해 둔 VaultKey는 MasterKey로 봉인된 채 보관됩니다. 여기서 그것을 엽니다.</li>
-          <li><strong>필드마다 따로 봉인</strong>패스워드, 메모, TOTP 시드를 각각 AES-256-GCM으로 봉인해 SQLite에 씁니다.</li>
-        </ol>
-        <div class="bytes">
-          <p>봉인된 값 하나의 실제 바이트 구성</p>
-          <div class="strip" role="img" aria-label="버전 1바이트, 알고리즘 1바이트, 논스 12바이트, 암호문, 인증 태그 16바이트">
-            <span class="b1">ver<small>1</small></span>
-            <span class="b1">alg<small>1</small></span>
-            <span class="nonce">nonce<small>12바이트</small></span>
-            <span class="ct">ciphertext<small>가변</small></span>
-            <span class="tag">tag<small>16바이트</small></span>
+  <section class="bp-say">
+    <div class="bp-wrap bp-g12">
+      <p>모든 항목은 <span class="bp-mk" data-mk>마스터 비밀번호로 봉인된 파일 하나</span>에 들어가고, 비밀번호를 바꿀 때마다 이전 값이 남습니다. 외부와는 <span class="bp-mk" data-mk>업데이트 확인 말고는 통신하지 않습니다</span>.</p>
+    </div>
+  </section>
+
+  <!-- 고정 구간: 꺼내 쓰는 세 걸음 — 스크롤하는 동안 화면에 붙어 있고 걸음이 넘어간다 -->
+  <section class="bp-pin" id="how" data-pin>
+    <div class="bp-stk">
+      <div class="bp-wrap bp-g12">
+        <div class="bp-pinl">
+          <h2>창을 열지 않고<br>꺼내 씁니다</h2>
+          <button type="button" class="bp-stp" data-step="0"><span class="t">⌘⇧K 로 부르기</span><span class="d">어떤 앱을 쓰고 있든 검색 상자가 뜹니다. Windows 는 Win + Shift + K.</span></button>
+          <button type="button" class="bp-stp" data-step="1"><span class="t">몇 글자로 고르기</span><span class="d">제목 · 사용자명 · URL 로 바로 걸러집니다. 즐겨찾기가 위에 옵니다.</span></button>
+          <button type="button" class="bp-stp" data-step="2"><span class="t">Enter 로 복사</span><span class="d">비밀번호가 클립보드에 들어가고 30초 뒤 지워집니다. ⇧Enter 는 사용자명.</span></button>
+        </div>
+        <div class="bp-pinr" aria-hidden="true">
+          <span class="bp-chip2">Quick Search</span>
+          <!-- 1: 단축키 -->
+          <div class="bp-pv" data-pv="0">
+            <div class="bp-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>K</kbd></div>
+            <div class="bp-desk"><span></span><span></span><span></span><span></span></div>
+          </div>
+          <!-- 2: 검색 상자 -->
+          <div class="bp-pv" data-pv="1">
+            <div class="bp-cmdk">
+              <div class="q"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span data-typed>git</span><i class="caret"></i><kbd>esc</kbd></div>
+              <div class="g">즐겨찾기</div>
+              <div class="r on" data-row="github"><b>★</b><span><mark>Git</mark>Hub</span><em>andy@example.com</em></div>
+              <div class="g">검색 결과</div>
+              <div class="r" data-row="gitlab"><b>⌁</b><span><mark>Git</mark>Lab (사내)</span><em>andy.dev</em></div>
+              <div class="r dim"><b>⌁</b><span>Jira</span><em>andy@example.com</em></div>
+              <div class="r dim"><b>⌁</b><span>Slack</span><em>andy@example.com</em></div>
+              <div class="f"><span><kbd>↑</kbd><kbd>↓</kbd> 이동</span><span><kbd>↵</kbd> 비밀번호 복사</span><span><kbd>⇧</kbd><kbd>↵</kbd> 사용자명</span></div>
+            </div>
+          </div>
+          <!-- 3: 복사 · 카운트다운 -->
+          <div class="bp-pv" data-pv="2">
+            <div class="bp-copied">
+              <div class="ring"><svg viewBox="0 0 120 120"><circle class="bg" cx="60" cy="60" r="52"/><circle class="fg" cx="60" cy="60" r="52" pathLength="100"/></svg><span><b data-ringsec>30</b>초</span></div>
+              <div class="tx"><b>GitHub 비밀번호를 복사했습니다</b><span>붙여 넣고 나면 신경 쓰지 않아도 됩니다. 그 사이 다른 것을 복사했다면 건드리지 않습니다.</span></div>
+            </div>
           </div>
         </div>
       </div>
+    </div>
+  </section>
 
-      <div class="seal-notes">
-        <div>
-          <h3>봉인값을 다른 자리에 끼워 넣을 수 없습니다</h3>
-          <p>인증 데이터(AAD)에 항목 id와 필드 종류가 들어갑니다. 예를 들어 패스워드는 <code>box-password/entry/secret/v1:&lt;id&gt;</code>로 묶이므로, 한 항목의 암호문을 다른 항목이나 다른 필드에 복사하면 복호화가 실패합니다.</p>
+  <!-- 1 봉인: 키 사슬 다이어그램이 스크롤에 맞춰 이어진다 -->
+  <section class="bp-ch" id="seal">
+    <div class="bp-wrap bp-g12">
+      <div class="bp-txtL">
+        <h2 class="bp-hh"><span class="ln"><span>필드마다</span></span><span class="ln"><span>따로 봉인합니다</span></span></h2>
+        <p class="bp-d bp-rise">마스터 비밀번호는 어디에도 저장되지 않습니다. 잠금을 풀 때마다 키를 다시 만들고, 잠그는 순간 메모리에서 지웁니다.</p>
+        <ul class="bp-pts bp-rise">
+          <li>봉인값은 항목 ID 와 필드 종류에 묶여, 다른 자리에 옮기면 열리지 않습니다</li>
+          <li>마스터 비밀번호를 바꾸면 VaultKey 봉인 하나만 바뀌고, 이전 비밀번호는 바로 무효</li>
+          <li>백업 <code>.bpvault</code> 는 파일 전체가 봉인됩니다</li>
+        </ul>
+      </div>
+      <div class="bp-picR bp-lo1">
+        <figure class="bp-chain" data-chain>
+          <figcaption class="bp-sr">마스터 비밀번호에서 필드 봉인까지의 키 사슬</figcaption>
+          <div class="nd n1"><small>입력</small><b>마스터 비밀번호</b></div>
+          <div class="ed e1"><i></i><span>Argon2id · 64MiB · 3회</span></div>
+          <div class="nd n2"><small>32바이트</small><b>MasterKey</b></div>
+          <div class="ed e2"><i></i><span>AES-256-GCM 으로 열기</span></div>
+          <div class="nd n3 acc"><small>무작위 32바이트</small><b>VaultKey</b></div>
+          <div class="ed e3"><i></i><span>필드마다 따로 봉인</span></div>
+          <div class="leaves"><span>비밀번호</span><span>메모</span><span>OTP 시드</span></div>
+          <div class="bytes" aria-label="봉인값 하나의 바이트 구성: 버전 1, 알고리즘 1, 논스 12, 암호문, 태그 16">
+            <span class="b1">ver</span><span class="b1">alg</span><span class="nonce">nonce · 12</span><span class="ct">ciphertext</span><span class="tag">tag · 16</span>
+          </div>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 이력: 버전 행이 스크롤에 맞춰 채워진다 -->
+  <section class="bp-ch">
+    <div class="bp-wrap bp-g12">
+      <div class="bp-txtR">
+        <h2 class="bp-hh"><span class="ln"><span>바꿀수록</span></span><span class="ln"><span>이력이 남습니다</span></span></h2>
+        <p class="bp-d bp-rise">사이트에서 변경이 실패했거나 예전 값이 필요할 때, 그 버전을 보고 복사하고 되돌립니다. 되돌린 것도 새 버전으로 남습니다.</p>
+        <ul class="bp-pts bp-rise">
+          <li>항목마다 변경 주기(30일 ~ 1년) — 다가오면 노랑, 지나면 빨강</li>
+          <li>사이드바 「변경 필요」 에 기한이 된 항목만 모아 보기</li>
+          <li>지운 항목은 30일 동안 휴지통에서 복원</li>
+        </ul>
+      </div>
+      <div class="bp-picL bp-ord2 bp-lo2">
+        <figure class="bp-hist" data-hist>
+          <figcaption class="bp-sr">비밀번호 이력 표 예시</figcaption>
+          <div class="hh"><span>GitHub · 비밀번호 이력</span><span data-histn>4개 버전</span></div>
+          <table>
+            <thead><tr><th>버전</th><th>바꾼 때</th><th>사유</th><th class="a"><span class="bp-sr">작업</span></th></tr></thead>
+            <tbody>
+              <tr><td><b>v4</b> <span class="cur">현재</span></td><td>2026-12-18 11:19</td><td>정기 변경</td><td class="a">보기 · 복사</td></tr>
+              <tr><td>v3</td><td>2026-09-19 11:19</td><td>유출 의심</td><td class="a">보기 · 복사 · 되돌리기</td></tr>
+              <tr><td>v2</td><td>2026-06-23 11:19</td><td class="mut">—</td><td class="a">보기 · 복사 · 되돌리기</td></tr>
+              <tr><td>v1</td><td>2025-11-25 11:19</td><td class="mut">—</td><td class="a">보기 · 복사 · 되돌리기</td></tr>
+            </tbody>
+          </table>
+          <div class="due"><i></i><span><b>변경 기한이 5일 지났습니다</b> · 90일 주기</span><em>지금 변경</em></div>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 2단계 인증: 상세 화면 + 살아 있는 OTP 카드 -->
+  <section class="bp-ch">
+    <div class="bp-wrap bp-g12">
+      <div class="bp-txtL">
+        <h2 class="bp-hh"><span class="ln"><span>인증 코드도</span></span><span class="ln"><span>같은 자리에</span></span></h2>
+        <p class="bp-d bp-rise">사이트가 준 <code>otpauth://</code> URL 이나 시크릿을 붙여 넣으면, 비밀번호 옆에서 6자리 코드가 30초마다 바뀝니다. 시드도 비밀번호처럼 봉인됩니다.</p>
+        <div class="bp-steps">
+          <div class="bp-rise"><b>누르면 복사</b><span>코드를 누르면 남은 시간과 함께 복사됩니다.</span></div>
+          <div class="bp-rise"><b>SHA-1 · 256 · 512</b><span>6 · 8자리, 30 · 60초 주기를 읽어 들입니다.</span></div>
+          <div class="bp-rise"><b>메모도 봉인</b><span>복구 코드 · 보안 질문을 항목 메모에 둡니다.</span></div>
+          <div class="bp-rise"><b>2단계 표시</b><span>목록에서 인증이 걸린 항목에 방패가 붙습니다.</span></div>
         </div>
-        <div>
-          <h3>마스터 비밀번호를 바꿔도 데이터는 그대로입니다</h3>
-          <p>바뀌는 것은 VaultKey를 감싼 봉인 하나뿐입니다. 항목을 전부 다시 암호화하지 않으면서도 예전 비밀번호는 즉시 쓸 수 없게 됩니다.</p>
-        </div>
-        <div>
-          <h3>클립보드에 오래 남기지 않습니다</h3>
-          <p>복사한 값은 기본 30초 뒤에 지웁니다. 그 사이 다른 것을 복사했다면 SHA-256 해시가 달라지므로 건드리지 않습니다.</p>
+      </div>
+      <div class="bp-picR bp-over bp-rise bp-lo4">
+        <figure class="bp-shot bp-sc" data-sc><img class="th-l" loading="lazy" src="assets/landing/detail-light.webp" width="2560" height="1600" alt="항목 상세 화면. 2단계 인증 코드, 메모, 비밀번호 이력 카드"><img class="th-d" loading="lazy" src="assets/landing/detail-dark.webp" width="2560" height="1600" alt=""></figure>
+        <div class="bp-otp bp-card bp-c3" aria-hidden="true">
+          <div class="ring"><svg viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="18"/><circle class="fg" cx="22" cy="22" r="18" pathLength="100" data-otpring/></svg><span data-otpsec>18</span></div>
+          <div><b data-otpcode>482 913</b><small>30초마다 바뀜 · 누르면 복사</small></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="features">
-    <div class="wrap">
-      <h2>매일 쓰는 기능</h2>
-
-      <div class="feature">
-        <div class="text">
-          <h3>바꾸기 전 비밀번호를 잃어버리지 않습니다</h3>
-          <p>비밀번호를 변경하면 이전 값이 버전으로 쌓입니다. 사이트에서 변경이 실패했거나 예전 값이 필요해지면 그 버전을 보거나 복사하고, 복원할 수도 있습니다. 복원도 새 버전으로 기록되어 이력은 지워지지 않습니다.</p>
-          <p>항목마다 변경 주기(30일~1년)를 정해 두면 잠금을 풀 때 기한이 다가온 항목을 알려줍니다.</p>
-        </div>
-        <div class="shot"><img loading="lazy" src="screenshots/07-version-history.png" width="2182" height="1424" alt="항목 상세 하단의 버전 이력 카드"></div>
+  <!-- 4 건강 검진: 화면 + 막대 카드 -->
+  <section class="bp-ch">
+    <div class="bp-wrap bp-g12">
+      <div class="bp-txtR">
+        <h2 class="bp-hh"><span class="ln"><span>약한 곳부터</span></span><span class="ln"><span>보여줍니다</span></span></h2>
+        <p class="bp-d bp-rise">강도가 낮은 비밀번호, 여러 곳에 같이 쓰는 비밀번호, 1년 넘게 그대로인 비밀번호를 모읍니다. 분석은 이 기기 안에서만 합니다.</p>
+        <ul class="bp-pts bp-rise">
+          <li>zxcvbn 점수로 강도 표시 — 만들 때도, 바꿀 때도</li>
+          <li>항목을 누르면 상세로 이동해 바로 변경</li>
+          <li>평문은 분석 직후 메모리에서 지웁니다</li>
+        </ul>
       </div>
-
-      <div class="feature flip">
-        <div class="text">
-          <h3>창을 열지 않고 꺼내 씁니다</h3>
-          <p>어느 앱에서든 <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd>를 누르면 검색 팝오버가 뜹니다. 몇 글자 입력하고 <kbd>Enter</kbd>를 누르면 패스워드가 클립보드에 들어갑니다.</p>
-          <p>메뉴바(시스템 트레이) 아이콘에서는 즐겨찾기와 최근 항목을 바로 복사하고, 새 비밀번호를 즉석에서 만들 수 있습니다.</p>
+      <div class="bp-picL bp-over bp-ord2 bp-rise bp-lo2">
+        <figure class="bp-shot bp-sc" data-sc><img class="th-l" loading="lazy" src="assets/landing/health-light.webp" width="2560" height="1600" alt="건강 검진 화면. 전체 항목, 평균 강도, 약한 비밀번호, 중복 사용 요약"><img class="th-d" loading="lazy" src="assets/landing/health-dark.webp" width="2560" height="1600" alt=""></figure>
+        <div class="bp-card bp-c4 bp-bars" data-bars aria-hidden="true">
+          <div><span>강함 · 매우 강함</span><i style="--v:.67"></i><span>6</span></div>
+          <div><span>보통</span><i style="--v:.22"></i><span>2</span></div>
+          <div class="w"><span>약함</span><i style="--v:.11"></i><span>1</span></div>
+          <div class="r"><span>중복 사용</span><i style="--v:.22"></i><span>2</span></div>
         </div>
-        <div class="pair">
-          <div class="shot"><img loading="lazy" src="screenshots/12-tray.png" width="478" height="640" alt="메뉴바 트레이 메뉴"></div>
-          <div class="shot"><img loading="lazy" src="screenshots/13-quick-search.png" width="1120" height="840" alt="Quick Search 팝오버"></div>
-        </div>
-      </div>
-
-      <div class="feature">
-        <div class="text">
-          <h3>약한 곳을 먼저 보여줍니다</h3>
-          <p>건강 검진 화면은 zxcvbn 점수가 낮은 비밀번호, 여러 항목에 같이 쓰인 비밀번호, 1년 넘게 바꾸지 않은 비밀번호를 모아 보여줍니다. 항목을 누르면 바로 변경 화면으로 이어집니다.</p>
-        </div>
-        <div class="shot"><img loading="lazy" src="screenshots/09-health.png" width="2182" height="1426" alt="건강 검진 대시보드"></div>
-      </div>
-
-      <div class="feature flip">
-        <div class="text">
-          <h3>들여오기와 내보내기</h3>
-          <p>1Password, Bitwarden, Chrome, Safari에서 내보낸 CSV를 붙여 넣으면 열 이름을 알아서 인식하고, folder 열은 그룹으로 만들어 줍니다.</p>
-          <p>백업은 <code>.bpvault</code> 파일 하나로 내보냅니다. 이 파일도 봉인되어 있어 마스터 비밀번호 없이는 열리지 않습니다.</p>
-        </div>
-        <div class="shot"><img loading="lazy" src="screenshots/11-csv-import.png" width="2186" height="1430" alt="CSV 가져오기 화면"></div>
-      </div>
-
-      <div class="more">
-        <dl>
-          <div><dt>TOTP 2단계 인증</dt><dd><code>otpauth://</code> URL이나 base32 시크릿을 넣으면 코드가 1초마다 갱신됩니다. SHA-1/256/512를 지원합니다.</dd></div>
-          <div><dt>패스워드 생성기</dt><dd>길이와 문자 종류를 정하는 무작위 방식과, 단어를 이어 붙이는 패스프레이즈 방식을 제공합니다.</dd></div>
-          <div><dt>자동 잠금</dt><dd>일정 시간 입력이 없을 때, 시스템이 잠들 때, 원하면 창이 포커스를 잃을 때 잠급니다.</dd></div>
-          <div><dt>OS 보안 저장소 연동</dt><dd>원하면 macOS 키체인이나 Windows 자격 증명 관리자에 키를 맡겨 실행할 때 자동으로 잠금을 풉니다. 기본은 꺼져 있습니다.</dd></div>
-          <div><dt>그룹과 즐겨찾기</dt><dd>8가지 색으로 그룹을 구분하고, 제목·최근 수정·즐겨찾기 순으로 정렬합니다.</dd></div>
-          <div><dt>라이트·다크 테마</dt><dd>시스템 설정을 따르거나 직접 고를 수 있습니다.</dd></div>
-        </dl>
       </div>
     </div>
   </section>
 
-  <section class="section" id="install">
-    <div class="wrap">
-      <h2>설치</h2>
-      <p class="intro">설치 파일은 <a href="https://github.com/sizzlei/BoxPassword/releases/latest">GitHub Releases</a>에 있습니다. 정식 코드 서명을 받지 않은 빌드라서 처음 실행할 때 운영체제 경고를 한 번 넘겨야 합니다.</p>
-
-      <div class="install">
-        <div>
-          <h3>macOS</h3>
-          <p class="req">macOS 11 이상, Apple Silicon(M1 이후). Intel Mac용 빌드는 없습니다.</p>
-          <ol>
-            <li><code>.dmg</code>를 내려받아 열고 BoxPassword를 응용 프로그램 폴더로 옮깁니다.</li>
-            <li>“확인되지 않은 개발자” 경고가 나오면 앱을 우클릭해 <strong>열기</strong>를 고르거나, 터미널에서 아래 명령을 한 번 실행합니다.</li>
-          </ol>
-          <pre><code>xattr -dr com.apple.quarantine /Applications/BoxPassword.app</code></pre>
+  <!-- 5 그 밖의 도구: 엇갈린 네 모듈 -->
+  <section class="bp-ch">
+    <div class="bp-wrap">
+      <div class="bp-g12"><div class="bp-txtL"><h2 class="bp-hh"><span class="ln"><span>손이 덜 가는</span></span><span class="ln"><span>나머지 도구</span></span></h2><p class="bp-d bp-rise">자주 하는 일은 메뉴바에서, 옮겨 오는 일은 한 번에.</p></div></div>
+      <div class="bp-mods">
+        <div class="bp-mod bp-rise">
+          <div class="bp-demo bp-demo--shot"><figure class="bp-shot"><img loading="lazy" src="assets/landing/tray.webp" width="478" height="640" alt="메뉴바 트레이 메뉴: 빠른 검색, 즐겨찾기, 최근, 비밀번호 즉시 생성, Vault 잠그기"></figure></div>
+          <h3>메뉴바 트레이</h3>
+          <p>즐겨찾기 · 최근 항목을 눌러 바로 복사하고, 새 비밀번호를 즉석에서 만듭니다.</p>
         </div>
-        <div>
-          <h3>Windows</h3>
-          <p class="req">Windows 10(1809 이상) 또는 11, x64.</p>
-          <ol>
-            <li><code>.msi</code> 또는 <code>-setup.exe</code> 중 하나를 내려받아 실행합니다.</li>
-            <li>SmartScreen 경고가 나오면 <strong>추가 정보</strong>를 누른 뒤 <strong>실행</strong>을 고릅니다.</li>
-            <li>Windows 10에서 화면이 뜨지 않으면 WebView2 런타임을 설치합니다.</li>
-          </ol>
+        <div class="bp-mod bp-rise">
+          <div class="bp-demo" aria-hidden="true">
+            <div class="bp-gen" data-gen>
+              <div class="pw" data-genpw>vT7#qLm9!xR2@pZw4&amp;Nc</div>
+              <div class="meter"><i data-genbar></i></div>
+              <div class="lb"><span data-genmode>무작위 · 20자</span><span data-genlabel>매우 강함</span></div>
+            </div>
+          </div>
+          <h3>비밀번호 생성기</h3>
+          <p>길이 · 문자 종류를 정하는 무작위, 단어를 잇는 패스프레이즈. 강도를 같이 보여줍니다.</p>
         </div>
-      </div>
-
-      <div class="source">
-        <h3>소스에서 빌드하기</h3>
-        <p>Rust(stable), Node.js 20 이상, Tauri CLI v2가 필요합니다. 준비 과정은 <a href="guide.html?doc=SETUP_MAC">macOS 빌드 환경</a>과 <a href="guide.html?doc=SETUP_WIN">Windows 빌드 환경</a> 문서에 있습니다.</p>
-        <pre><code>git clone https://github.com/sizzlei/BoxPassword.git
-cd BoxPassword/crates/bp-app
-cargo tauri dev</code></pre>
+        <div class="bp-mod bp-rise">
+          <div class="bp-demo" aria-hidden="true">
+<pre class="bp-code"><span class="c"># 1Password · Bitwarden · Chrome · Safari</span>
+name,url,username,password,<span class="k">folder</span>
+GitHub,https://github.com,andy,•••,<span class="k">업무</span>
+Netflix,https://netflix.com,andy,•••,<span class="k">개인</span>
+<span class="ok">✓ 2개 추가 · 새 그룹 2 · 중복 0</span></pre>
+          </div>
+          <h3>CSV 가져오기</h3>
+          <p>열 이름을 알아서 읽고, folder 는 그룹으로 만듭니다. 이미 있는 항목은 건너뜁니다.</p>
+        </div>
+        <div class="bp-mod bp-rise">
+          <div class="bp-demo" aria-hidden="true">
+            <ul class="bp-bk">
+              <li><span>2026-12-30.bpvault</span><em>오늘</em></li>
+              <li><span>2026-12-23.bpvault</span><em>7일 전</em></li>
+              <li><span>2026-12-16.bpvault</span><em>14일 전</em></li>
+              <li class="pre"><span>pre-0.3.0.bpvault</span><em>업데이트 전</em></li>
+            </ul>
+          </div>
+          <h3>자동 백업</h3>
+          <p>7일마다 · 8개 보관, 업데이트 직전에도 한 벌. 백업 파일도 통째로 봉인됩니다.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="shortcuts">
-    <div class="wrap">
-      <h2>단축키</h2>
-      <table class="keys">
-        <thead><tr><th>동작</th><th>macOS</th><th>Windows</th></tr></thead>
-        <tbody>
-          <tr><td>Quick Search (어디서든)</td><td><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd></td><td><kbd>Win</kbd> <kbd>Shift</kbd> <kbd>K</kbd></td></tr>
-          <tr><td>새 항목</td><td><kbd>⌘</kbd> <kbd>N</kbd></td><td><kbd>Ctrl</kbd> <kbd>N</kbd></td></tr>
-          <tr><td>검색</td><td><kbd>⌘</kbd> <kbd>F</kbd></td><td><kbd>Ctrl</kbd> <kbd>F</kbd></td></tr>
-          <tr><td>Vault 잠그기</td><td><kbd>⌘</kbd> <kbd>L</kbd></td><td><kbd>Ctrl</kbd> <kbd>L</kbd></td></tr>
-          <tr><td>모달·팝오버 닫기</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td></tr>
-        </tbody>
-      </table>
+  <!-- 6 잠금 -->
+  <section class="bp-ch">
+    <div class="bp-wrap bp-g12">
+      <div class="bp-txtR">
+        <h2 class="bp-hh"><span class="ln"><span>자리를 비우면</span></span><span class="ln"><span>잠깁니다</span></span></h2>
+        <p class="bp-d bp-rise">입력이 없을 때, 노트북을 덮었을 때, 원하면 다른 앱으로 넘어갈 때도. 판단은 앱 안쪽에서 하므로 창을 숨겨 두어도 잠깁니다.</p>
+        <ul class="bp-pts bp-rise">
+          <li>기본 5분 비활동 · 잠자기 후 잠금</li>
+          <li>잠기기 1분 전부터 상단에 남은 시간 표시</li>
+          <li>원하면 macOS 키체인 · Windows 자격 증명 관리자로 자동 해제 (기본 끔)</li>
+        </ul>
+      </div>
+      <div class="bp-picL bp-ord2 bp-rise bp-lo3">
+        <figure class="bp-shot bp-sc" data-sc><img class="th-l" loading="lazy" src="assets/landing/unlock-light.webp" width="2560" height="1600" alt="잠금 해제 화면. 마스터 비밀번호 입력란"><img class="th-d" loading="lazy" src="assets/landing/unlock-dark.webp" width="2560" height="1600" alt=""></figure>
+      </div>
     </div>
   </section>
 
-  <section class="section" id="limits">
-    <div class="wrap">
-      <h2>쓰기 전에 알아둘 점</h2>
-      <ul class="limits">
-        <li><strong>마스터 비밀번호를 잊으면 복구할 수 없습니다.</strong>복구용 뒷문이 없습니다. 비밀번호를 기억하는 시점의 백업 파일만이 유일한 대비책입니다.</li>
-        <li><strong>기기 간 동기화 기능이 없습니다.</strong>Vault 파일을 iCloud Drive나 Dropbox 폴더에 두고 <code>BOX_PASSWORD_VAULT_PATH</code> 환경 변수로 가리키는 방법은 있지만, 두 기기에서 동시에 고치면 충돌은 직접 풀어야 합니다.</li>
-        <li><strong>자동 입력을 하지 않습니다.</strong>패스워드는 항상 클립보드를 거쳐 전달됩니다. 브라우저 확장도 아직 없습니다.</li>
-        <li><strong>개인 프로젝트입니다.</strong>외부 보안 감사를 받지 않았습니다. 코드는 모두 공개되어 있으니 직접 확인할 수 있습니다.</li>
-      </ul>
+  <!-- 7 설치 -->
+  <section class="bp-ch" id="install">
+    <div class="bp-wrap">
+      <div class="bp-g12"><div class="bp-txtL"><h2 class="bp-hh"><span class="ln"><span>설치는</span></span><span class="ln"><span>한 번만</span></span></h2><p class="bp-d bp-rise">정식 코드 서명을 받지 않은 빌드라 처음 실행할 때 OS 경고를 한 번 넘깁니다. 그 뒤로는 앱이 새 버전을 확인해 서명이 맞을 때만 설치합니다.</p></div></div>
+      <div class="bp-cols3">
+        <div class="bp-rise"><b>macOS 11+ · Apple Silicon</b><p><code>.dmg</code> 를 열어 응용 프로그램 폴더로 옮긴 뒤, 앱을 우클릭해 <strong>열기</strong>.</p><pre>xattr -dr com.apple.quarantine \
+  /Applications/BoxPassword.app</pre></div>
+        <div class="bp-rise"><b>Windows 10 (1809+) · 11 · x64</b><p><code>-setup.exe</code> 를 실행하고, SmartScreen 이 뜨면 <strong>추가 정보 → 실행</strong>.</p></div>
+        <div class="bp-rise"><b>처음 켜면</b><p>마스터 비밀번호를 정합니다. 14자 이상의 문장형을 권합니다 — 잊으면 되찾을 방법이 없습니다.</p></div>
+      </div>
+      <div class="bp-know bp-rise">
+        <h3>쓰기 전에 알아둘 점</h3>
+        <ul>
+          <li><b>복구 경로가 없습니다.</b> 마스터 비밀번호를 기억하는 시점의 백업만이 대비책입니다.</li>
+          <li><b>동기화는 없습니다.</b> 파일을 동기화 폴더에 둘 수는 있지만 충돌은 직접 정리합니다.</li>
+          <li><b>제목 · 사용자명 · URL 은 평문입니다.</b> 봉인되는 것은 비밀번호 · 메모 · OTP 시드입니다(백업은 전체 봉인).</li>
+          <li><b>개인 프로젝트입니다.</b> 외부 보안 감사를 받지 않았고, 코드는 모두 공개되어 있습니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="bp-endb">
+    <h2 class="bp-rise">지금 내려받기</h2>
+    <p class="bp-rise">무료 · macOS (Apple Silicon) · Windows 10 · 11</p>
+    <div class="bp-ctas bp-rise">
+      <a class="bp-btn" href="https://github.com/sizzlei/BoxPassword/releases/latest">macOS용 .dmg</a>
+      <a class="bp-btn bp-btn--o" href="https://github.com/sizzlei/BoxPassword/releases/latest">Windows용 -setup.exe</a>
+    </div>
+  </section>
+
+  <section class="bp-news">
+    <h2>새 버전 소식</h2>
+    <p>앱이 하루 한 번 확인해 알려 줍니다. 바뀐 내용은 GitHub 에서 볼 수 있습니다.</p>
+    <div class="bp-ctas">
+      <a class="bp-btn bp-btn--o bp-btn--sm" href="https://github.com/sizzlei/BoxPassword/blob/main/CHANGELOG.md">변경 내역 <span aria-hidden="true">↗</span></a>
+      <a class="bp-btn bp-btn--o bp-btn--sm" href="https://github.com/sizzlei/BoxPassword/releases.atom">릴리스 피드 <span aria-hidden="true">↗</span></a>
     </div>
   </section>
 </main>
 
-<footer>
-  <div class="wrap">
-    <span>BoxPassword</span>
-    <a href="guide.html">사용 가이드</a>
-    <a href="https://github.com/sizzlei/BoxPassword">소스 코드</a>
-    <a href="https://github.com/sizzlei/BoxPassword/releases">릴리스</a>
-    <a href="https://github.com/sizzlei/BoxPassword/issues">문제 신고</a>
+<footer class="bp-foot">
+  <div class="in">
+    <span class="bp-brand"><img src="assets/icon.png" alt="" width="18" height="18"><span>BoxPassword</span></span>
+    <nav aria-label="바닥 메뉴">
+      <a href="guide.html">가이드</a>
+      <a href="https://github.com/sizzlei/BoxPassword/releases">릴리스</a>
+      <a href="https://github.com/sizzlei/BoxPassword/blob/main/LICENSE">라이선스</a>
+      <a href="https://github.com/sizzlei/BoxPassword/blob/main/SECURITY.md">보안 제보</a>
+      <a href="https://github.com/sizzlei/BoxPassword/issues">문제 · 제안</a>
+    </nav>
+    <p class="fine">Apache-2.0 · 화면의 항목 · 계정은 예시 데이터입니다.</p>
   </div>
 </footer>
 
+</div>
+<script src="assets/landing.js" defer></script>
 </body>
 </html>
